@@ -47,7 +47,8 @@ def verify(root, expected_tag=None):
         assert release['component'] == 'schematic-preview' and release['apiVersion'] == 2
         assert re.fullmatch(r'\d+\.\d+\.\d+', release['version'])
         assert re.fullmatch(r'\d+\.\d+\.\d+(?:\.\d+)?', release['minLauncherVersion'])
-        assert tuple(map(int,release['minLauncherVersion'].split('.'))) >= (0,3,48,12)
+        assert tuple(map(int,release['version'].split('.'))) >= (0,2,5)
+        assert tuple(map(int,release['minLauncherVersion'].split('.'))) >= (0,3,48,20)
         filename = f"SchematicPreview-{release['version']}-{release['sha256'][:16]}.zip"
         assert release['url'] == 'https://csumcl.mcapcs.cn/components/schematic-preview/' + filename
         archive = root / filename

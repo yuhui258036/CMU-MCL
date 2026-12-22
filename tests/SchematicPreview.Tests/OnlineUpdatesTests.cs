@@ -61,8 +61,14 @@ internal static partial class Program
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
         app.Dispatcher.BeginInvoke(new Action(async()=>{try{
             SchematicPreviewSession.RootOverride=Path.Combine(_output,"installed-"+Guid.NewGuid().ToString("N"));SchematicPreviewSession.VerificationKeyOverride=null;
-            byte[] feed=File.ReadAllBytes(Path.Combine(args[2],"latest.json"));var release=SchematicPreviewProtocol.Read(feed);
-            string package=Path.Combine(args[2],Path.GetFileName(new Uri(release.Url).AbsolutePath));SchematicPreviewProtocol.VerifyArchive(package,release,SchematicPreviewProtocol.PublicKey);
+            byte[] feed=File.ReadAllBytes(Path.Combine(args[2],"latest.json"));
+            var release=SchematicPreviewProtocol.Read(feed,SchematicPreviewProtocol.PublicKey,out var signer);
+            string package=Path.Combine(args[2],Path.GetFileName(new Uri(release.Url).AbsolutePath));
+            SchematicPreviewProtocol.VerifyArchive(package,release,signer);
+            bool legacy=release.Version is "0.2.2" or "0.2.3";
+            Check((signer!=SchematicPreviewProtocol.PublicKey)==legacy,"only archived releases use the retired signer");
+            if(legacy)
+                await Fails(()=>Task.Run(()=>SchematicPreviewProtocol.VerifyArchive(package,release,SchematicPreviewProtocol.PublicKey)),"wrong archive signer is rejected");
             var transport=new ComponentTransport{Feed=feed,Zip=File.ReadAllBytes(package)};
             bool live=args[0]=="--verify-public-channel";
             using var client=live?new SchematicPreviewUpdateClient():new SchematicPreviewUpdateClient(new HttpClient(transport),SchematicPreviewProtocol.PublicKey);
@@ -81,15 +87,23 @@ internal static partial class Program
                 Check(sources.GetEntry("components/schematic-preview/src/main.rs")!=null&&sources.GetEntry("scripts/build-schematic-preview.ps1")!=null,"source archive preserves buildable repository layout");
                 Check(sources.Entries.All(e=>!e.FullName.EndsWith(".pem",StringComparison.OrdinalIgnoreCase)&&(!e.FullName.EndsWith(".zip",StringComparison.OrdinalIgnoreCase)||e.FullName=="components/schematic-preview/resources/base-pack.zip")),"source archive excludes signing keys and custom user packs");
             }
-            if(live&&args.Length>5) {
+            if(args.Length>5) {
                 SchematicPreviewSession.RootOverride=Path.Combine(_output,"upgrade-"+Guid.NewGuid().ToString("N"));
-                SchematicPreviewSession.InstallLocal(Path.Combine(args[5],"component.json"));
+                string previousFeed=Path.Combine(args[5],"latest.json");
+                if(File.Exists(previousFeed)) {
+                    var prior=new ComponentTransport{Feed=File.ReadAllBytes(previousFeed)};
+                    using var oldClient=new SchematicPreviewUpdateClient(new HttpClient(prior),SchematicPreviewProtocol.PublicKey);
+                    var oldOffer=await oldClient.CheckAsync(CancellationToken.None);
+                    prior.Zip=File.ReadAllBytes(Path.Combine(args[5],Path.GetFileName(new Uri(oldOffer.Release.Url).AbsolutePath)));
+                    await oldClient.InstallAsync(oldOffer,CancellationToken.None);
+                    Check(File.Exists(SchematicPreviewSession.ResolveInstalled()),"legacy receipt remains valid after launcher key rotation");
+                } else SchematicPreviewSession.InstallLocal(Path.Combine(args[5],"component.json"));
                 string previous=File.ReadAllText(Path.Combine(SchematicPreviewSession.ComponentRoot,"current.json"));
                 using var cancel=new CancellationTokenSource();
                 await Fails(()=>client.InstallAsync(offer,cancel.Token,new CancelDownloadProgress(cancel)),"public upgrade download can be cancelled");
                 Check(previous==File.ReadAllText(Path.Combine(SchematicPreviewSession.ComponentRoot,"current.json")),"cancelled public upgrade preserves old activation");
                 await client.InstallAsync(offer,CancellationToken.None);
-                Check(SchematicPreviewSession.InstalledVersion()==release.Version,"public download upgrades previous component");
+                Check(SchematicPreviewSession.InstalledVersion()==release.Version&&File.Exists(SchematicPreviewSession.ResolveInstalled()),"upgrade installs and revalidates the new signed component");
             }
             await Ui(args[3],args[4]);code=0;Console.WriteLine($"PASS {_checks} {(live?"public":"prepared")} channel checks");
         }catch(Exception ex){Console.WriteLine(ex);}finally{app.Shutdown();}}));app.Run();return code;

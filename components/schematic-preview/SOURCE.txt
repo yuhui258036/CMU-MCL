@@ -1,4 +1,4 @@
-CMUmcl optional native preview component 0.2.4, API 2.
+CMUmcl optional native preview component 0.2.5, API 2.
 
 Upstream: https://github.com/Arcadi4/LitematicaPreview/tree/v0.5.2
 Upstream annotated tag: bdd61b6d5a048061c430a999032d9e2a3df01ded

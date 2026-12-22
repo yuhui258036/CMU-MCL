@@ -48,7 +48,7 @@ jobs:
             exit 0
           }
           if ($env:HAS_KEY -ne 'true') {
-            throw 'Missing SCHEMATIC_PREVIEW_SIGNING_KEY_PEM. Restore the original independent signing key.'
+            throw 'Missing SCHEMATIC_PREVIEW_SIGNING_KEY_PEM. Configure the key matching SchematicPreviewPublicKey.pem.'
           }
           "existing=false" >> $env:GITHUB_OUTPUT
           exit 0

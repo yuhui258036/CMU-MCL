@@ -21,6 +21,12 @@ internal static class SchematicPreviewProtocol
     internal const long MaxArchive = 128L * 1024 * 1024;
     internal const string PublicKey = """
         -----BEGIN PUBLIC KEY-----
+        MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEW8ZRPerDyxfbIcCz0yzb07p+fqXW
+        B+hhr7UsFSx64iDGm4pXW6ySTAA3QMANasJ8BZ/iRlDgrKoaecPd+fLehg==
+        -----END PUBLIC KEY-----
+        """;
+    private const string LegacyPublicKey = """
+        -----BEGIN PUBLIC KEY-----
         MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAETNt7NMa+hp8Xu9fv5lUZTfRzY+vd
         ctQZJ7MIiIg8I0RTAB/aYy9E4BF9wA1v8M1On8M4pby+bvvhhd/8Yu0/5g==
         -----END PUBLIC KEY-----
@@ -47,20 +53,33 @@ internal static class SchematicPreviewProtocol
         if (!(hash ? key.VerifyHash(bytes, sig) : key.VerifyData(bytes, sig, HashAlgorithmName.SHA256)))
             throw new CryptographicException("扩展签名校验失败。");
     }
-    internal static SchematicPreviewRelease Read(byte[] bytes, string publicKey = PublicKey)
+    internal static SchematicPreviewRelease Read(byte[] bytes, string publicKey = PublicKey) =>
+        Read(bytes, publicKey, out _);
+
+    internal static SchematicPreviewRelease Read(byte[] bytes, string publicKey, out string verifiedKey)
     {
         if (bytes.Length > 128 * 1024) throw new InvalidDataException("扩展清单过大。");
         using var json = JsonDocument.Parse(bytes);
         EnsureUnique(json.RootElement);
         var envelope = JsonSerializer.Deserialize<UpdateEnvelope>(bytes, UpdateProtocol.JsonOptions) ?? throw new InvalidDataException("扩展清单为空。");
         byte[] payload = Convert.FromBase64String(envelope.Payload);
-        Verify(payload, envelope.Signature, publicKey);
+        // Only the two published legacy payloads can use the retired key. This
+        // also covers signed-feed.json receipts saved by previous launchers.
+        verifiedKey = publicKey;
+        if (publicKey == PublicKey && Compat.Hex(Compat.Sha256(payload)) is
+            "C1741560A8A8D52E01EB6CBC666D466DF9842A6ED7AFC04CA26EF75D0B82E3AE" or // 0.2.2
+            "53698B6C002ABC4E9562BE127A1A95A8F153ACF1B5B8AAC97364315415E7D842")  // 0.2.3
+            verifiedKey = LegacyPublicKey;
+        Verify(payload, envelope.Signature, verifiedKey);
         using var body = JsonDocument.Parse(payload); EnsureUnique(body.RootElement);
         var release = JsonSerializer.Deserialize<SchematicPreviewRelease>(payload, UpdateProtocol.JsonOptions) ?? throw new InvalidDataException("扩展信息为空。");
         if (release.FormatVersion != 1 || release.Component != SchematicPreviewSession.ComponentId || release.ApiVersion != 2)
             throw new InvalidDataException("扩展类型或接口版本不匹配。");
-        _ = UpdateProtocol.ParseVersion(release.Version);
-        if (UpdateProtocol.ParseVersion(release.MinLauncherVersion) > CurrentLauncher)
+        var version = UpdateProtocol.ParseVersion(release.Version);
+        var minimum = UpdateProtocol.ParseVersion(release.MinLauncherVersion);
+        if (verifiedKey == PublicKey && (version < new Version(0, 2, 5) || minimum < new Version(0, 3, 48, 20)))
+            throw new InvalidDataException("扩展版本与签名密钥不匹配。");
+        if (minimum > CurrentLauncher)
             throw new InvalidDataException("此扩展需要更新的客户端，请先更新客户端。");
         if (release.Size <= 0 || release.Size > MaxArchive || !IsHash(release.Sha256) || !IsHash(release.EntrySha256) || release.Notes?.Length > 8192)
             throw new InvalidDataException("扩展大小、哈希或说明无效。");
@@ -179,7 +198,7 @@ internal sealed class SchematicPreviewUpdateClient : IDisposable
     internal async Task InstallAsync(SchematicPreviewOffer offer, CancellationToken cancellation, IProgress<string>? progress = null)
     {
         byte[] envelope = (byte[])offer.Envelope.Clone();
-        var release = SchematicPreviewProtocol.Read(envelope, _key);
+        var release = SchematicPreviewProtocol.Read(envelope, _key, out var verifiedKey);
         if (release != offer.Release) throw new InvalidDataException("扩展信息在确认后发生变化。");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation); timeout.CancelAfter(TimeSpan.FromMinutes(5)); var ct = timeout.Token;
         using var installLock = SchematicPreviewSession.AcquireInstallLock();
@@ -193,7 +212,7 @@ internal sealed class SchematicPreviewUpdateClient : IDisposable
             using (var output = File.Create(archive))
                 if (await Copy(response, output, release.Size, ct, progress).ConfigureAwait(false) != release.Size) throw new InvalidDataException("扩展下载不完整。");
             progress?.Report("校验扩展签名与文件…");
-            await Task.Run(() => SchematicPreviewProtocol.VerifyArchive(archive, release, _key), ct).ConfigureAwait(false);
+            await Task.Run(() => SchematicPreviewProtocol.VerifyArchive(archive, release, verifiedKey), ct).ConfigureAwait(false);
             string unpacked = Path.Combine(stage, "unpacked");
             await Task.Run(() => SchematicPreviewProtocol.Extract(archive, unpacked, ct), ct).ConfigureAwait(false);
             if (SchematicPreviewSession.ValidateFolder(unpacked) != release.Version || SchematicPreviewSession.Hash(Path.Combine(unpacked, "SchematicPreviewWorker.exe")) != release.EntrySha256.ToLowerInvariant())
