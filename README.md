@@ -37,6 +37,6 @@ $artifacts = Join-Path $env:TEMP ('cmumcl-net48-tests-' + [Guid]::NewGuid().ToSt
 
 ## 发布与维护
 
-[发布流程](docs/GITHUB-RELEASE.md) 说明公开包与服务器发布的区别。提交前请按 [公开内容约定](docs/PUBLIC-CONTENT.md) 检查测试产物、环境配置和凭据。版本变更见 [0.3.48.18 发布说明](docs/RELEASE-NOTES-0.3.48.18.md)。
+[发布流程](docs/GITHUB-RELEASE.md) 说明公开包与服务器发布的区别。提交前请按 [公开内容约定](docs/PUBLIC-CONTENT.md) 检查测试产物、环境配置和凭据。版本变更见 [0.3.48.19 发布说明](docs/RELEASE-NOTES-0.3.48.19.md)。
 
 项目许可证见 [LICENSE](LICENSE)，第三方声明见 [CMUmcl/Licenses](CMUmcl/Licenses)。
