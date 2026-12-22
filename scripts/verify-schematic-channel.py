@@ -31,7 +31,7 @@ def signature(value, data, key, directory, name):
                     '-signature', str(sig), str(source)], check=True)
 
 
-def verify(root):
+def verify(root, expected_tag=None):
     feed = root / 'latest.json'
     assert feed.stat().st_size <= 128 * 1024
     envelope = json.loads(feed.read_bytes())
@@ -41,6 +41,8 @@ def verify(root):
         directory = pathlib.Path(temp)
         signature(envelope['signature'], payload, key, directory, 'payload')
         release = json.loads(payload)
+        if expected_tag is not None and expected_tag != 'schematic-preview-' + release['version']:
+            raise ValueError('Release tag does not match the signed component version')
         assert release['formatVersion'] == 1
         assert release['component'] == 'schematic-preview' and release['apiVersion'] == 2
         assert re.fullmatch(r'\d+\.\d+\.\d+', release['version'])
@@ -66,4 +68,4 @@ def verify(root):
 
 
 if __name__ == '__main__':
-    verify(pathlib.Path(sys.argv[1]).resolve())
+    verify(pathlib.Path(sys.argv[1]).resolve(), sys.argv[2] if len(sys.argv) > 2 else None)

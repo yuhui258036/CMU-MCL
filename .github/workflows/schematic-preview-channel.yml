@@ -3,6 +3,17 @@ name: schematic preview channel
 on:
   push:
     branches: ['codex/schematic-preview-channel']
+  workflow_call:
+    inputs:
+      release_tag:
+        required: true
+        type: string
+    secrets:
+      DEPLOY_HOST: { required: true }
+      DEPLOY_USER: { required: true }
+      DEPLOY_ROOT: { required: true }
+      DEPLOY_SSH_KEY: { required: true }
+      DEPLOY_KNOWN_HOSTS: { required: true }
   workflow_dispatch:
     inputs:
       release_tag:
@@ -35,7 +46,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          : "${DEPLOY_HOST:?Missing DEPLOY_HOST}" "${DEPLOY_USER:?Missing DEPLOY_USER}"
+          missing=()
+          for name in DEPLOY_HOST DEPLOY_USER DEPLOY_ROOT DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS; do
+            [[ -n "${!name}" ]] || missing+=("$name")
+          done
+          if (( ${#missing[@]} )); then
+            echo "::error::Missing deployment settings: ${missing[*]}"
+            exit 1
+          fi
           [[ "$DEPLOY_ROOT" =~ ^(/[a-zA-Z0-9_][a-zA-Z0-9_.-]*)+$ ]] || { echo 'Invalid DEPLOY_ROOT' >&2; exit 1; }
           umask 077
           printf '%s\n' "$DEPLOY_SSH_KEY" > "$RUNNER_TEMP/deploy_key"
@@ -44,7 +62,7 @@ jobs:
             -o UserKnownHostsFile="$RUNNER_TEMP/deploy_known_hosts" -i "$RUNNER_TEMP/deploy_key" \
             "$DEPLOY_USER@$DEPLOY_HOST" "test -d '$DEPLOY_ROOT/wwwroot' && echo DEPLOY_LOGIN_OK"
       - name: Download existing signed release
-        if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+        if: inputs.release_tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -54,15 +72,15 @@ jobs:
           mkdir "$RUNNER_TEMP/component"
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/component" \
             --pattern 'SchematicPreview-*.zip' --pattern latest.json
-          python3 scripts/verify-schematic-channel.py "$RUNNER_TEMP/component"
+          python3 scripts/verify-schematic-channel.py "$RUNNER_TEMP/component" "$RELEASE_TAG"
       - name: Publish component before manifest
-        if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+        if: inputs.release_tag != ''
         shell: bash
         run: |
           set -euo pipefail
           target="$DEPLOY_USER@$DEPLOY_HOST"
           sshargs=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o "UserKnownHostsFile=$RUNNER_TEMP/deploy_known_hosts" -i "$RUNNER_TEMP/deploy_key")
-          upload="/tmp/cmumcl-schematic-$GITHUB_RUN_ID"
+          upload="/tmp/cmumcl-schematic-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           ssh "${sshargs[@]}" "$target" "mkdir -m 700 '$upload'"
           scp "${sshargs[@]}" "$RUNNER_TEMP"/component/* scripts/deploy-schematic-channel.sh "$target:$upload/"
           eval "$(python3 - "$RUNNER_TEMP/component/latest.json" <<'PY'
@@ -73,6 +91,20 @@ jobs:
           PY
           )"
           ssh "${sshargs[@]}" "$target" "bash '$upload/deploy-schematic-channel.sh' '$upload' '$file' '$version' '$zip_hash' '$feed_hash' '$DEPLOY_ROOT'"
+      - name: Verify public manifest and archive
+        if: inputs.release_tag != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          base='https://csumcl.mcapcs.cn/components/schematic-preview'
+          mkdir "$RUNNER_TEMP/public"
+          for path in "$RUNNER_TEMP/component/latest.json" "$RUNNER_TEMP"/component/SchematicPreview-*.zip; do
+            name=$(basename "$path")
+            curl --fail --silent --show-error --max-time 120 --retry 3 -H 'Cache-Control: no-cache' \
+              "$base/$name" -o "$RUNNER_TEMP/public/$name"
+            cmp "$path" "$RUNNER_TEMP/public/$name"
+          done
+          python3 scripts/verify-schematic-channel.py "$RUNNER_TEMP/public" "$RELEASE_TAG"
       - name: Cleanup runner credentials
         if: always()
         shell: bash

@@ -36,6 +36,16 @@
 
 公开包的构建和发布不依赖这三项设置。主发布流程缺少服务器配置时会跳过服务器发布。预览组件发布前会先检查配置和主机密钥。
 
+## 原理图预览扩展
+
+推送 `net48` 只运行客户端构建与测试。客户端和预览扩展独立发布。更新启动器不会自动安装或更新可选扩展。
+
+1. 在仓库 Actions Secrets 中配置 `SCHEMATIC_PREVIEW_SIGNING_KEY_PEM`。使用与 `CMUmcl/Content/SchematicPreviewPublicKey.pem` 匹配的原始 ECDSA P-256 PKCS#8 PEM 私钥。部署沿用上表的五项 `DEPLOY_*` 配置。请勿使用启动器签名密钥，也不要将私钥写入仓库、构建产物或日志。
+2. 在已合入 `net48` 的提交上创建 `release/schematic-preview/<三段版本号>` 分支，版本须与 `components/schematic-preview/Cargo.toml` 一致。创建分支即请求发布。工作流在独立作业中测试、构建、签名并验证插件，将 ZIP 和清单上传至 `schematic-preview-<版本号>` Release，再调用部署工作流。已有的同版本 Release 会直接进入验证与部署流程。
+3. 部署先上传包，再切换清单。工作流回读公开文件，核对版本、字节和两个签名。完成后，在启动器的“原理图 → 预览扩展”中检查更新并确认安装。
+
+缺少配置时补齐后可重跑失败的作业。如已有签名 Release，也可手动运行 `schematic preview channel` 并指定 `release_tag`。不填写标签或推送 `codex/schematic-preview-channel` 只检查部署连接。
+
 ## 本地脚本
 
 - `scripts/package-net48-release.ps1`：按已构建输出生成 ZIP，并检查是否携带 Key 资源。

@@ -1,0 +1,138 @@
+name: schematic preview release
+
+# Only a versioned branch can request a new signed extension.
+on:
+  create:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: schematic-preview-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref_type == 'branch' && startsWith(github.ref_name, 'release/schematic-preview/')
+    runs-on: windows-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      existing: ${{ steps.version.outputs.existing }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check version and signing configuration
+        id: version
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_KEY: ${{ secrets.SCHEMATIC_PREVIEW_SIGNING_KEY_PEM != '' }}
+        run: |
+          if ($env:GITHUB_REF_NAME -cnotmatch '^release/schematic-preview/([0-9]+\.[0-9]+\.[0-9]+)$') {
+            throw 'Use release/schematic-preview/<x.y.z>'
+          }
+          $version = $Matches[1]
+          git merge-base --is-ancestor $env:GITHUB_SHA origin/net48
+          if ($LASTEXITCODE -ne 0) { throw 'Publish a commit already on net48' }
+          $manifest = Get-Content components/schematic-preview/Cargo.toml -Raw
+          $source = [regex]::Match($manifest, '(?m)^version = "(\d+\.\d+\.\d+)"').Groups[1].Value
+          if ($source -cne $version) { throw 'Release branch and component versions differ' }
+          $tag = "schematic-preview-$version"
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          # Retry deployment of an existing immutable release without signing again.
+          gh release view $tag --json tagName --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            "existing=true" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          if ($env:HAS_KEY -ne 'true') {
+            throw 'Missing SCHEMATIC_PREVIEW_SIGNING_KEY_PEM. Restore the original independent signing key.'
+          }
+          "existing=false" >> $env:GITHUB_OUTPUT
+          exit 0
+      - name: Test and build native worker
+        if: steps.version.outputs.existing == 'false'
+        shell: pwsh
+        run: |
+          cargo test --release --locked --manifest-path components/schematic-preview/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw 'Worker tests failed' }
+          & ./scripts/build-schematic-preview.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'worker')
+      - uses: actions/upload-artifact@v4
+        if: steps.version.outputs.existing == 'false'
+        with:
+          name: preview-worker-${{ github.sha }}
+          path: ${{ runner.temp }}/worker/
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  sign:
+    needs: build
+    if: needs.build.outputs.existing == 'false'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Arcadi4/LitematicaPreview
+          ref: 37288f32b270e625697155b94d2061f6ecb328ff
+          sparse-checkout: ThirdParty
+          path: upstream-notices
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: preview-worker-${{ github.sha }}
+          path: ${{ runner.temp }}/worker
+      - name: Sign package and manifest with the independent key
+        shell: pwsh
+        env:
+          SIGNING_KEY: ${{ secrets.SCHEMATIC_PREVIEW_SIGNING_KEY_PEM }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          $worker = Join-Path $env:RUNNER_TEMP 'worker'
+          $manifest = Get-Content (Join-Path $worker 'component.json') -Raw | ConvertFrom-Json
+          if ("schematic-preview-$($manifest.version)" -cne $env:TAG) { throw 'Worker version mismatch' }
+          $key = Join-Path $env:RUNNER_TEMP 'preview-signing.pem'
+          try {
+            [IO.File]::WriteAllText($key, $env:SIGNING_KEY, [Text.UTF8Encoding]::new($false))
+            Remove-Item Env:SIGNING_KEY
+            $out = Join-Path $env:RUNNER_TEMP 'signed'
+            & ./scripts/package-schematic-preview.ps1 -ComponentDirectory $worker -UpstreamDirectory (Resolve-Path upstream-notices).Path -PrivateKeyPath $key -OutputDirectory $out
+          } finally {
+            Remove-Item -LiteralPath $key -Force -ErrorAction SilentlyContinue
+          }
+      - name: Verify both signatures and publish the GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          PYTHONUTF8: '1'
+        run: |
+          set -euo pipefail
+          out="$(cygpath -u "$RUNNER_TEMP")/signed"
+          python scripts/verify-schematic-channel.py "$out" "$TAG"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Schematic preview extension ${TAG#schematic-preview-}" --latest=false \
+            --notes "$(python -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["notes"])' "$out/release-info.json")" \
+            "$out"/SchematicPreview-*.zip "$out/latest.json" "$out/release-info.json"
+
+  deploy:
+    needs: [build, sign]
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      (needs.sign.result == 'success' || needs.build.outputs.existing == 'true')
+    uses: ./.github/workflows/schematic-preview-channel.yml
+    with:
+      release_tag: ${{ needs.build.outputs.tag }}
+    secrets:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_ROOT: ${{ secrets.DEPLOY_ROOT }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}

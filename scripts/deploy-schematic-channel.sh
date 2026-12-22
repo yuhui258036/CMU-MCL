@@ -6,7 +6,7 @@ file="$2"
 version="$3"
 zip_hash="$4"
 feed_hash="$5"
-[[ "$upload" =~ ^/tmp/cmumcl-schematic-[0-9]+$ ]]
+[[ "$upload" =~ ^/tmp/cmumcl-schematic-[0-9]+(-[0-9]+)?$ ]]
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 [[ "$file" =~ ^SchematicPreview-[0-9]+\.[0-9]+\.[0-9]+-[a-f0-9]{16}\.zip$ ]]
 [[ "$zip_hash" =~ ^[a-f0-9]{64}$ && "$feed_hash" =~ ^[a-f0-9]{64}$ ]]
