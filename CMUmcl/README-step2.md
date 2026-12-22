@@ -14,7 +14,7 @@
 | Forge / NeoForge | ✅ 支持（Forge 1.20.1 自研安装器；NeoForge 使用 CmlLib 包） |
 | Quilt | ✅ 支持（CmlLib 内置 `QuiltInstaller`） |
 
-Forge 1.20.1 / NeoForge 1.21.1 / Quilt 1.21.1 已端到端验证；详情见 `README-step4.md` 与 `docs/PROGRESS.md`。
+Forge 1.20.1 / NeoForge 1.21.1 / Quilt 1.21.1 已端到端验证；详情见 `README-step4.md` 与 `docs/TESTING.md`。
 
 ## 依赖
 
@@ -77,11 +77,7 @@ Forge 1.20.1 / NeoForge 1.21.1 / Quilt 1.21.1 已端到端验证；详情见 `RE
 ## 构建与运行
 
 ```powershell
-$env:DOTNET_ROOT = "C:\Users\PC\AppData\Local\Microsoft\dotnet"
-$env:PATH = "$env:DOTNET_ROOT;$env:PATH"
-$env:NUGET_PACKAGES = "D:\新启动器\.nuget\packages"   # 若默认缓存不可写
-& "$env:DOTNET_ROOT\dotnet.exe" build "CMUmcl\CMUmcl.csproj" -c Debug
-& "CMUmcl\bin\Debug\net10.0-windows\CMUmcl.exe"
+dotnet build ./CMUmcl/CMUmcl.csproj -c Debug
 ```
 
 ## 如何测试

@@ -766,7 +766,7 @@
                                 <StackPanel x:Name="NetworkBackgroundPanel" Margin="0,18,0,0" Visibility="Collapsed">
                                     <TextBlock Text="图片地址" Style="{StaticResource FieldLabel}" Margin="0,0,0,8" />
                                     <TextBox x:Name="BackgroundUrlTextBox" TextChanged="BackgroundUrl_Changed" />
-                                    <TextBlock Text="支持图片链接和直接返回图片的 API，例如 https://acg.neko-arc.top/api.php" Style="{StaticResource FieldHint}" />
+                                    <TextBlock Text="支持图片链接和直接返回图片的 API，例如 https://images.example.com/background.png" Style="{StaticResource FieldHint}" />
                                     <TextBlock x:Name="BackgroundUrlError" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap" Margin="0,6,0,0" />
                                 </StackPanel>
                                 <StackPanel x:Name="BackgroundRotationPanel" Visibility="Collapsed">

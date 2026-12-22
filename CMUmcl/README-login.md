@@ -15,9 +15,7 @@ CMUmcl 是中南大学 Minecraft 社区（CSU-MC）的官方启动器。
 ## 构建
 
 ```powershell
-$env:DOTNET_ROOT = "C:\Users\PC\AppData\Local\Microsoft\dotnet"
-$env:PATH = "$env:DOTNET_ROOT;$env:PATH"
-& "$env:DOTNET_ROOT\dotnet.exe" build "CMUmcl\CMUmcl.csproj" -c Debug
+dotnet build ./CMUmcl/CMUmcl.csproj -c Debug
 ```
 
 构建产物：

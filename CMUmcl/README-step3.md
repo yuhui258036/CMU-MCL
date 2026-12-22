@@ -30,10 +30,5 @@
 ## 构建与运行
 
 ```powershell
-$env:TEMP = "D:\新启动器\.tmp"
-$env:TMP = "D:\新启动器\.tmp"
-$env:DOTNET_CLI_HOME = "D:\新启动器\.dotnet-home"
-$env:NUGET_PACKAGES = "D:\新启动器\.nuget\packages"
-& "C:\Users\PC\AppData\Local\Microsoft\dotnet\dotnet.exe" build "CMUmcl\CMUmcl.csproj" -c Debug
-& "CMUmcl\bin\Debug\net10.0-windows\CMUmcl.exe"
+dotnet build ./CMUmcl/CMUmcl.csproj -c Debug
 ```

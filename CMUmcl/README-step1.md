@@ -21,7 +21,7 @@
   - 以原始字节下载 `manifest.json` 与 `manifest.json.sig`（`{algorithm,keyId,signature}`）。
   - 在解析前用**内嵌公钥**对清单字节做 ECDSA P-256 / SHA-256 验签，失败即拒绝（fail closed）。
   - 解析 `formatVersion` 与 `instances[]`（id/name/description/icon_url/sort/revision/required/minecraft{game_version,loader,loader_version}/pack{kind,url,sha1,sha256,sha512,size}/server{address,port}）。
-  - 下载地址白名单：绝对 HTTPS 且主机为 `103.24.216.15`，否则拒绝。
+  - 下载地址白名单：绝对 HTTPS 且主机为 `ResourceManifestClient.AllowedPackHost` 指定的公开资源主机，否则拒绝。
 - `PackInstaller`
   - 下载 `.mrpack` 到 `%LOCALAPPDATA%\CMUmcl\cache\packs\{id}-{revision}.mrpack`，按 SHA-512 → SHA-256 → SHA-1 优先级校验 + 大小校验。
   - 读取压缩包内 `modrinth.index.json`。
@@ -52,15 +52,12 @@
 ## 构建与运行
 
 ```powershell
-$env:DOTNET_ROOT = "C:\Users\PC\AppData\Local\Microsoft\dotnet"
-$env:PATH = "$env:DOTNET_ROOT;$env:PATH"
-& "$env:DOTNET_ROOT\dotnet.exe" build "CMUmcl\CMUmcl.csproj" -c Debug
-& "CMUmcl\bin\Debug\net10.0-windows\CMUmcl.exe"
+dotnet build ./CMUmcl/CMUmcl.csproj -c Debug
 ```
 
 ## 安全说明
 
 - 清单验签公钥内嵌于程序（SPKI PEM），不从资源站同一信道获取；验签失败拒绝加载。
 - 整合包 / 文件下载均做哈希 + 大小校验，任何不匹配中止安装。
-- 下载地址（整合包）白名单限制为 `103.24.216.15`；安装文件路径做穿越防护。
+- 下载地址（整合包）白名单限制为 `ResourceManifestClient.AllowedPackHost` 指定的公开资源主机；安装文件路径做穿越防护。
 - 登录令牌仍由 DPAPI 加密，密码从不落盘。

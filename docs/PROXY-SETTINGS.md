@@ -16,34 +16,6 @@
 
 网络层仍执行原来的 HTTPS、重定向、签名、哈希和下载大小校验，没有新增 TLS 证书绕过。
 
-## 本地验收（2026-10-31）
+## 验证
 
-发布版本设置/背景/代理验收 **114 项通过**，资源下载与跨后端发布安装回归 **62 项通过**。代理测试使用仅监听 127.0.0.1 的临时 HTTP 源站及 HTTP/SOCKS5 服务，覆盖：
-
-- 已创建客户端在直连、HTTP 和 SOCKS5 间切换。
-- HTTP 407、SOCKS5 账户密码认证；HTTPS 经 CONNECT，请求被拒绝时不改走直连。
-- 修改设置时原有流式下载继续完成，GetStreamAsync 的流可以正常读取和释放。
-- 代理凭据不发送给直连源站，配置不包含明文测试密码。
-- 非法保存配置不静默回退直连，设置控件验证及自动保存。
-- 第三方默认 HttpClient 遵循进程级代理。
-
-本轮没有使用真实账号经公网代理登录，没有进行真实游戏启动或线上部署。HTTPS 用本地代理拒绝 CONNECT 的用例检查路径和失败行为，没有绕过证书验证搭建伪 TLS。
-
-候选、预览、截图及日志在 `F:\Projects\all\csumc\proxy-settings-20261031`。启动入口为 `启动开发预览.ps1`；预览继续使用独立数据目录。
-
-## 占用快照
-
-2026-10-31 22:33（Asia/Shanghai），新版独立预览打开主页并显示网络背景，间隔 5 秒采样三次：工作集 187.08～202.78 MiB，私有内存 200.52～215.75 MiB。不包含 Minecraft Java 进程，也不包含其他旧验收窗口；不是整合包安装/游戏启动时的峰值测量。
-
-| 内容 | 文件大小合计 |
-| --- | ---: |
-| 正式候选目录，含依赖及更新器 | 3.39 MiB |
-| 独立开发预览程序 | 4.29 MiB |
-| 当前预览设置与背景缓存 | 0.20 MiB |
-| 共享 .NET Core 10.0.14 文件 | 76.32 MiB |
-| 共享 Windows Desktop 10.0.14 文件 | 94.41 MiB |
-| 本地开发 tools，含 SDK/NuGet 等 | 1474.72 MiB |
-
-这是框架依赖发布，3.39 MiB 不包含共享 .NET 运行时；运行环境主要共享文件合计 170.73 MiB。开发 SDK/NuGet 不需要分发给用户。实际游戏、Java、模组、世界、整合包缓存另外占用空间，当前预览没有安装真实游戏。背景 API 随机返回不同图片，其解码大小及缓存大小会使内存与磁盘数据变化。统计为文件逻辑大小，不是 NTFS 分配簇占用；原始采样见 `resource-usage.json`。
-
-参考：[.NET HttpClient.DefaultProxy](https://learn.microsoft.com/en-us/dotnet/api/system.net.http.httpclient.defaultproxy?view=net-10.0)、[CmlLib 4.1.0 实际版本的注入入口](https://github.com/CmlLib/CmlLib.Core/blob/ffa2e908a9aa545c13175ec7b700472220e6d280/src/LauncherParameters.cs)。
+设置测试使用临时 HTTP 源站和回环 HTTP/SOCKS5 代理，覆盖切换、凭据隔离、失败处理和下载流生命周期。运行方法见 [测试方法](TESTING.md)。

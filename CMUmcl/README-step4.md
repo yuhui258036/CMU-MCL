@@ -36,9 +36,5 @@
 ## 构建与验证
 
 ```powershell
-$env:TEMP = "D:\新启动器\.tmp"
-$env:TMP = "D:\新启动器\.tmp"
-$env:DOTNET_CLI_HOME = "D:\新启动器\.dotnet-home"
-$env:NUGET_PACKAGES = "D:\新启动器\.nuget\packages"
-& "C:\Users\PC\AppData\Local\Microsoft\dotnet\dotnet.exe" build "D:\新启动器\CMUmcl\CMUmcl.csproj" -c Debug
+dotnet build ./CMUmcl/CMUmcl.csproj -c Debug
 ```
