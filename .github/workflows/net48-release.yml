@@ -8,10 +8,9 @@ name: net48 release
 #   UPDATE_SIGNING_KEY_PEM  ECDSA P-256 PKCS#8 update signing key
 #   DEPLOY_SSH_KEY          SSH private key allowed to write the feed directory
 #   DEPLOY_KNOWN_HOSTS      pinned SSH host key line(s)
-# Optional:
-#   DEPLOY_HOST             defaults to 103.24.216.15
-#   DEPLOY_USER             defaults to root
-#
+#   DEPLOY_HOST             SSH host
+#   DEPLOY_USER             SSH account
+#   DEPLOY_ROOT             absolute directory containing wwwroot
 # Never add pull_request to this workflow: secrets must not be exposed to PRs.
 
 on:
@@ -155,8 +154,9 @@ jobs:
       UPDATE_SIGNING_KEY_PEM: ${{ secrets.UPDATE_SIGNING_KEY_PEM }}
       DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
       DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST || '103.24.216.15' }}
-      DEPLOY_USER: ${{ secrets.DEPLOY_USER || 'root' }}
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_ROOT: ${{ secrets.DEPLOY_ROOT }}
     steps:
       - uses: actions/checkout@v4
 
@@ -173,10 +173,13 @@ jobs:
         shell: pwsh
         run: |
           $missing = @()
-          foreach ($name in @('CURSEFORGE_PROJECT_KEY', 'UPDATE_SIGNING_KEY_PEM', 'DEPLOY_SSH_KEY', 'DEPLOY_KNOWN_HOSTS')) {
+          foreach ($name in @('CURSEFORGE_PROJECT_KEY', 'UPDATE_SIGNING_KEY_PEM', 'DEPLOY_SSH_KEY', 'DEPLOY_KNOWN_HOSTS', 'DEPLOY_HOST', 'DEPLOY_USER', 'DEPLOY_ROOT')) {
             if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { $missing += $name }
           }
           $ok = $missing.Count -eq 0
+          if ($ok -and $env:DEPLOY_ROOT -cnotmatch '\A(/[a-zA-Z0-9_][a-zA-Z0-9_.-]*)+\z') {
+            throw 'Invalid DEPLOY_ROOT. Use an absolute directory without spaces or traversal.'
+          }
           "ok=$($ok.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
           if (-not $ok) { Write-Host "Server publish skipped; missing secrets: $($missing -join ', ')" }
 
@@ -270,7 +273,7 @@ jobs:
             [IO.File]::WriteAllText($deployLocal, $deployText.Replace("`r`n", "`n"), [Text.UTF8Encoding]::new($false))
             & scp @sshArgs $deployLocal "${target}:$deployScript"
             if ($LASTEXITCODE -ne 0) { throw 'Deploy script upload failed' }
-            & ssh @sshArgs $target "bash $deployScript $env:VERSION $fileName $zipHash $feedUpload $feedHash"
+            & ssh @sshArgs $target "bash $deployScript $env:VERSION $fileName $zipHash $feedUpload $feedHash '$env:DEPLOY_ROOT'"
             if ($LASTEXITCODE -ne 0) { throw 'Server deploy failed' }
             if (-not [string]::IsNullOrWhiteSpace($env:KEYED_INSTALLER)) {
               $installerName = [IO.Path]::GetFileName($env:KEYED_INSTALLER)
@@ -283,7 +286,7 @@ jobs:
               [IO.File]::WriteAllText($installerLocal, $installerText.Replace("`r`n", "`n"), [Text.UTF8Encoding]::new($false))
               & scp @sshArgs $installerLocal "${target}:$installerScript"
               if ($LASTEXITCODE -ne 0) { throw 'Installer deploy script upload failed' }
-              & ssh @sshArgs $target "sh $installerScript $installerName $installerHash"
+              & ssh @sshArgs $target "sh $installerScript $installerName $installerHash '$env:DEPLOY_ROOT'"
               if ($LASTEXITCODE -ne 0) { throw 'Installer deploy failed' }
             }
           }

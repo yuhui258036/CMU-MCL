@@ -12,7 +12,8 @@ feed_hash="$5"
 [[ "$zip_hash" =~ ^[a-f0-9]{64}$ && "$feed_hash" =~ ^[a-f0-9]{64}$ ]]
 [[ "$(sha256sum "$upload/$file" | cut -d ' ' -f 1)" == "$zip_hash" ]]
 [[ "$(sha256sum "$upload/latest.json" | cut -d ' ' -f 1)" == "$feed_hash" ]]
-root=/opt/pcl-cmu
+root="${6:?Missing deployment root}"
+[[ -d "$root/wwwroot" ]] || exit 1
 dest="$root/wwwroot/components/schematic-preview"
 backup="$root/backups/schematic-preview-$(date +%Y%m%d-%H%M%S)-$$"
 mkdir -p "$dest" "$backup"

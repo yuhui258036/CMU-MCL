@@ -18,7 +18,7 @@ namespace CMUmcl.Community
 
         /// <summary>Own resource-site hosts used by server-pack icon_url and icons/&lt;sha256&gt; assets.</summary>
         public static readonly HashSet<string> ResourceCdn = new(StringComparer.OrdinalIgnoreCase)
-        { CMUmcl.Content.ResourceManifestClient.AllowedPackHost, "103.24.216.15" };
+        { CMUmcl.Content.ResourceManifestClient.AllowedPackHost };
 
         public static readonly HashSet<string> ProjectLinks = new(StringComparer.OrdinalIgnoreCase)
         { "modrinth.com", "www.curseforge.com", "legacy.curseforge.com" };

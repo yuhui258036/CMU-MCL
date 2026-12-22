@@ -51,7 +51,16 @@ internal static class LauncherFeatureTests
             {"id":"fixture","type":"release","mainClass":"net.minecraft.client.main.Main","minecraftArguments":"",
              "libraries":[{"name":"example:lib:1.0","downloads":{"artifact":{"path":"example/lib/1.0/lib-1.0.jar","url":"https://libraries.invalid/lib-1.0.jar","size":3,"sha1":"7037807198c22a7d2b0807371d763779a84fdfcf"}}}]}
             """);
-        var launcher = new CmlLib.Core.MinecraftLauncher(new CmlLib.Core.MinecraftPath(minecraft));
+        // Use only the generated fixture. The default loader also fetches Mojang's version list.
+        var path = new CmlLib.Core.MinecraftPath(minecraft);
+        using var http = new System.Net.Http.HttpClient();
+        var parameters = CmlLib.Core.MinecraftLauncherParameters.CreateDefault(path, http);
+        parameters.VersionLoader = new CmlLib.Core.VersionLoader.LocalJsonVersionLoader(path);
+        // This fixture exercises one library. Java runtime discovery requires a separate online manifest.
+        parameters.FileExtractors = new CmlLib.Core.FileExtractors.FileExtractorCollection();
+        parameters.FileExtractors.Add(new CmlLib.Core.FileExtractors.LibraryFileExtractor(
+            "client", parameters.RulesEvaluator ?? throw new InvalidOperationException("Missing client rules evaluator")));
+        var launcher = new CmlLib.Core.MinecraftLauncher(parameters);
         int before = await InstallIntegrity.CountBrokenAsync(launcher, "fixture", CancellationToken.None);
         string library = Path.Combine(minecraft, "libraries", "example", "lib", "1.0", "lib-1.0.jar");
         Directory.CreateDirectory(Path.GetDirectoryName(library)!);

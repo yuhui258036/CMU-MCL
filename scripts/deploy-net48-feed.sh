@@ -11,7 +11,8 @@ expected_feed_sha="$5"
 cleanup() { rm -f "/tmp/$file" "$feed_source"; }
 trap cleanup EXIT
 
-root=/opt/pcl-cmu
+root="${6:?Missing deployment root}"
+[[ -d "$root/wwwroot" ]] || exit 1
 dest="$root/wwwroot/update/windows-x86_64/net48"
 ts=$(date +%Y%m%d-%H%M%S)
 backup="$root/backups/net48-feed-$ts"

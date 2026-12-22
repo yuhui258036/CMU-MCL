@@ -51,9 +51,29 @@ using (var client = new ResourceManifestClient(handler, new Uri("https://cdn.exa
     try { await client.GetManifestAsync(); } catch (ResourceException) { rejected = true; }
     Check(rejected, "HTTP errors remain user-facing ResourceException");
 }
-Check(CMUmcl.Community.CommunityHosts.ResourceCdn.Contains("csumcl.mcapcs.cn") &&
-      CMUmcl.Community.CommunityHosts.TryGetHttpsHost("https://csumcl.mcapcs.cn/icons/" + new string('a', 64) + ".png", out var iconHost) &&
-      iconHost == "csumcl.mcapcs.cn", "server pack icon host is allowlisted for HTTPS loading");
+const string host = ResourceManifestClient.AllowedPackHost;
+Check(host == "csumcl.mcapcs.cn" && new Uri(ResourceManifestClient.BaseUrl).Host == host,
+      "the signed manifest and server packs use the public resource domain");
+Check(CMUmcl.Community.CommunityHosts.ResourceCdn.SetEquals(new[] { host }),
+      "server pack icon allowlist contains only the public resource host");
+foreach (var (origin, allowed) in new[]
+{
+    ($"https://{host}", true),
+    ($"https://{host.ToUpperInvariant()}", true),
+    ($"http://{host}", false),
+    ($"https://{host}.example.invalid", false),
+    ("https://198.51.100.10", false),
+    ("https://downloads.example.invalid", false),
+    ($"https://user@{host}", false)
+})
+{
+    Check(ResourceManifestClient.IsAllowedResourceUrl(origin + "/packs/example.mrpack") == allowed,
+          "server pack URL policy for " + origin);
+    Check(PackFileIndexValidation.IsAllowedFilesUrl(origin + "/files.json") == allowed,
+          "incremental index URL policy for " + origin);
+    Check(CMUmcl.Community.CommunityHosts.IsAllowedUrl(origin + "/icons/" + new string('a', 64) + ".png",
+          CMUmcl.Community.CommunityHosts.ResourceCdn) == allowed, "server pack icon URL policy for " + origin);
+}
 await ResumeTests.Run(Check);
 await FullInstallCleanupTests.Run(Check);
 await LauncherFeatureTests.Run(Check);

@@ -6,8 +6,6 @@
 
 登录路径与 Token::isValid 使用原始邮箱生成 UUID v5，刷新路径却先 strtolower。邮箱含大写字母时，刷新生成不同的 JWT sub，随后被服务器自己的 RelatedTo 校验拒绝。
 
-2026-11-06，独立 HTTP 客户端对真实站点复现：旧令牌 204 → refresh 200 → 新令牌 403。clientToken、角色和 issuer 不变，sub 改变；省略 clientToken 与延迟复验仍为 403。账号持有人确认邮箱含大写字母。未记录邮箱、令牌或密码。
-
 上游问题：https://github.com/bs-community/blessing-skin-plugins/issues/212
 参考控制器最后变更：ed9eefcee67473e2a3e0b6f3a0e5b0a155a1d32b。
 
@@ -37,9 +35,3 @@ php regression.php vendor/autoload.php /path/AuthController.original.php /path/A
 ```
 
 测试读取两个真实控制器中的身份生成表达式，通过实际 Ramsey UUID 与 Lcobucci JWT 库生成测试令牌，并调用未修改的上游 Token::isValid；仅使用虚构邮箱和测试密钥。覆盖全小写、邮箱用户名大写、域名大写、全大写及重复刷新，32 项通过。它验证服务端身份与令牌校验核心，不等价于已部署第三方站点或实际 Minecraft 进服验收。
-
-本机验证使用 PHP 8.4.27-1、ramsey/uuid 4.9.4、lcobucci/jwt 5.6.1，composer.lock 锁定依赖。PHP 与 Composer 从官方来源下载并核对 SHA-256。管理员应结合站点现有 PHP/依赖版本再运行。
-
-## 当前状态
-
-补丁已在本地应用并测试，尚未部署到第三方皮肤站。CMUmcl 0.3.48.15 已能正确拦截无效刷新结果；本问题不需要客户端放松认证检查。

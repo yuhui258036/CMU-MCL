@@ -3,7 +3,9 @@ set -eu
 
 file="$1"
 expected_sha="$2"
-target_dir=/opt/pcl-cmu/wwwroot/downloads
+root="${3:?Missing deployment root}"
+[ -d "$root/wwwroot" ] || exit 1
+target_dir="$root/wwwroot/downloads"
 
 mkdir -p "$target_dir"
 chmod 755 "$target_dir"

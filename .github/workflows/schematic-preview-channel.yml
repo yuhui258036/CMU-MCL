@@ -22,8 +22,9 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     env:
-      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST || '103.24.216.15' }}
-      DEPLOY_USER: ${{ secrets.DEPLOY_USER || 'root' }}
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_ROOT: ${{ secrets.DEPLOY_ROOT }}
       RELEASE_TAG: ${{ inputs.release_tag }}
     steps:
       - uses: actions/checkout@v4
@@ -34,12 +35,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          : "${DEPLOY_HOST:?Missing DEPLOY_HOST}" "${DEPLOY_USER:?Missing DEPLOY_USER}"
+          [[ "$DEPLOY_ROOT" =~ ^(/[a-zA-Z0-9_][a-zA-Z0-9_.-]*)+$ ]] || { echo 'Invalid DEPLOY_ROOT' >&2; exit 1; }
           umask 077
           printf '%s\n' "$DEPLOY_SSH_KEY" > "$RUNNER_TEMP/deploy_key"
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$RUNNER_TEMP/deploy_known_hosts"
           ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
             -o UserKnownHostsFile="$RUNNER_TEMP/deploy_known_hosts" -i "$RUNNER_TEMP/deploy_key" \
-            "$DEPLOY_USER@$DEPLOY_HOST" 'test -d /opt/pcl-cmu/wwwroot && printf "DEPLOY_LOGIN_OK\n"'
+            "$DEPLOY_USER@$DEPLOY_HOST" "test -d '$DEPLOY_ROOT/wwwroot' && echo DEPLOY_LOGIN_OK"
       - name: Download existing signed release
         if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
         env:
@@ -69,7 +72,7 @@ jobs:
               print(k+'='+shlex.quote(v))
           PY
           )"
-          ssh "${sshargs[@]}" "$target" "bash '$upload/deploy-schematic-channel.sh' '$upload' '$file' '$version' '$zip_hash' '$feed_hash'"
+          ssh "${sshargs[@]}" "$target" "bash '$upload/deploy-schematic-channel.sh' '$upload' '$file' '$version' '$zip_hash' '$feed_hash' '$DEPLOY_ROOT'"
       - name: Cleanup runner credentials
         if: always()
         shell: bash

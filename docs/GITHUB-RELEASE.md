@@ -14,8 +14,7 @@
 - **服务端 net48 feed**：仅当仓库 Secrets 配置完整时执行：
   - 使用 `CURSEFORGE_PROJECT_KEY` 构建带 Key 的客户端；
   - 使用 `UPDATE_SIGNING_KEY_PEM` 生成签名 feed；
-  - 通过 SSH 上传带 Key ZIP 和 `latest.json` 到
-    `/opt/pcl-cmu/wwwroot/update/windows-x86_64/net48/`；
+  - 通过 SSH 将 ZIP 和签名清单发布到站点的 net48 更新目录。
   - 带 Key ZIP 不会进入 GitHub Release。
 - 服务端部署脚本会拒绝降级、校验 ZIP/feed 哈希、保留旧 feed 备份，并支持重复执行同一 feed。
 
@@ -27,10 +26,15 @@
 | `UPDATE_SIGNING_KEY_PEM` | 更新签名私钥（ECDSA P-256 PKCS#8 PEM），由 `sign-update-feed.ps1` 校验指纹后使用 |
 | `DEPLOY_SSH_KEY` | 允许写入 feed 目录的 SSH 私钥 |
 | `DEPLOY_KNOWN_HOSTS` | 固定 SSH 主机密钥行，避免首次连接信任 |
-| `DEPLOY_HOST` | 可选，默认 `103.24.216.15` |
-| `DEPLOY_USER` | 可选，默认 `root` |
+| `DEPLOY_HOST` | SSH 主机名或地址 |
+| `DEPLOY_USER` | 有发布权限的 SSH 账号 |
+| `DEPLOY_ROOT` | 站点根目录，包含 `wwwroot` 和 `backups`，例如 `/srv/launcher` |
 
-`CURSEFORGE_PROJECT_KEY` 或部署凭据缺失时，工作流只发布 GitHub 无 Key Release，不会修改服务器。
+### 从旧版工作流迁移
+
+首次使用新版服务器发布、安装包补发或预览组件发布前，请在仓库的 Actions Secrets 中显式设置 `DEPLOY_HOST`、`DEPLOY_USER` 和 `DEPLOY_ROOT`。沿用现有服务的配置，无需迁移服务器文件。根目录使用绝对路径，不加末尾斜杠。每级目录以英文字母、数字或下划线开头，其余字符可包含点和连字符。远端脚本的最后一个参数是这个根目录。
+
+公开包的构建和发布不依赖这三项设置。主发布流程缺少服务器配置时会跳过服务器发布。预览组件发布前会先检查配置和主机密钥。
 
 ## 本地脚本
 
