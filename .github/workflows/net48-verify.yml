@@ -1,0 +1,38 @@
+name: net48 public update verification
+
+on:
+  create:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: inputs.version != '' || (github.ref_type == 'branch' && startsWith(github.ref_name, 'verify/net48/'))
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+      - name: Verify published signed update without deployment credentials
+        env:
+          VERSION: ${{ inputs.version }}
+        shell: pwsh
+        run: |
+          $version = $env:VERSION
+          if (!$version) { $version = $env:GITHUB_REF_NAME -replace '^verify/net48/', '' }
+          if ($version -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') { throw 'Invalid version' }
+          dotnet build tests/SchematicPreview.Tests/SchematicPreview.Tests.csproj -c Release --nologo
+          if ($LASTEXITCODE -ne 0) { throw 'Published update verifier build failed' }
+          & tests/SchematicPreview.Tests/bin/Release/net48/CMUmcl.SchematicPreview.Tests.exe --verify-published-client `
+            (Join-Path $env:RUNNER_TEMP 'published-update-proof') $version
+          if ($LASTEXITCODE -ne 0) { throw 'Public update download, signature or version verification failed' }

@@ -145,6 +145,8 @@ jobs:
   server-release:
     runs-on: windows-latest
     needs: github-release
+    outputs:
+      configured: ${{ steps.check.outputs.ok }}
     if: ${{ github.event_name == 'push' || inputs.publish_server == true }}
     env:
       DOTNET_NOLOGO: '1'
@@ -295,18 +297,6 @@ jobs:
             Remove-Item -LiteralPath $knownPath -Force -ErrorAction SilentlyContinue
           }
 
-      - name: Verify published signed update
-        if: steps.check.outputs.ok == 'true'
-        shell: pwsh
-        run: |
-          $env:CMUMCL_CF_PRIVATE_BUILD_ROOT = ''
-          $env:CMUMCL_CF_BUILD_RESOURCE = ''
-          dotnet build tests/SchematicPreview.Tests/SchematicPreview.Tests.csproj -c Release --nologo
-          if ($LASTEXITCODE -ne 0) { throw 'Published update verifier build failed' }
-          & tests/SchematicPreview.Tests/bin/Release/net48/CMUmcl.SchematicPreview.Tests.exe --verify-published-client `
-            (Join-Path $env:RUNNER_TEMP 'published-update-proof') $env:VERSION
-          if ($LASTEXITCODE -ne 0) { throw 'Public update download, signature or version verification failed' }
-
       - name: Cleanup local keyed artifacts
         if: always()
         shell: pwsh
@@ -319,3 +309,12 @@ jobs:
           Remove-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'keyed-installer') -Recurse -Force -ErrorAction SilentlyContinue
           Remove-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'deploy-net48-installer.sh') -Force -ErrorAction SilentlyContinue
           Remove-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'deploy-net48-feed.sh') -Force -ErrorAction SilentlyContinue
+
+  verify-public-update:
+    needs: [github-release, server-release]
+    if: needs.server-release.outputs.configured == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/net48-verify.yml
+    with:
+      version: ${{ needs.github-release.outputs.version }}

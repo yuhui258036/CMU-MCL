@@ -15,18 +15,42 @@ using CMUmcl.Update;
 
 internal static partial class Program
 {
+    // Retry only transient delivery failures. Signature and version failures are final.
+    private static byte[] ReadPublishedBytes(HttpClient http, string url)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                using var response = http.GetAsync(url).GetAwaiter().GetResult();
+                int status = (int)response.StatusCode;
+                if (attempt == 3 || (status < 500 && status != 408 && status != 429))
+                {
+                    if (!response.IsSuccessStatusCode) throw new InvalidDataException($"Published update returned HTTP {status}.");
+                    return response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+                }
+                Console.WriteLine($"Transient HTTP {status} while checking the published update.");
+            }
+            catch (Exception ex) when (attempt < 3 && ex is TaskCanceledException or HttpRequestException)
+            {
+                Console.WriteLine($"Transient download failure: {ex.GetType().Name}.");
+            }
+            Thread.Sleep(TimeSpan.FromSeconds(attempt * 5));
+        }
+    }
+
     private static int VerifyPublishedClient(string[] args)
     {
         try {
             string root=Path.GetFullPath(args[1]);Directory.CreateDirectory(root);
             using var http=new HttpClient(CMUmcl.Network.LauncherProxy.CreateHandler(allowAutoRedirect:false)){Timeout=TimeSpan.FromMinutes(3)};
-            byte[] feed=http.GetByteArrayAsync(UpdateProtocol.FeedUrl).GetAwaiter().GetResult();
+            byte[] feed=ReadPublishedBytes(http,UpdateProtocol.FeedUrl);
             var release=UpdateProtocol.ReadRelease(feed);
             string expected=args.Length>2?args[2]:SchematicPreviewProtocol.CurrentLauncher.ToString();
             Check(release.Version==expected&&UpdateProtocol.ParseVersion(release.Version)>new Version(0,3,48,11),"published signed client feed offers intended newer version");
             File.WriteAllBytes(Path.Combine(root,"latest.json"),feed);
             string package=Path.Combine(root,Path.GetFileName(new Uri(release.Url).AbsolutePath));
-            File.WriteAllBytes(package,http.GetByteArrayAsync(release.Url).GetAwaiter().GetResult());
+            File.WriteAllBytes(package,ReadPublishedBytes(http,release.Url));
             UpdateProtocol.VerifyArchive(package,release);
             Check(true,"published client archive verifies with existing client update public key");
             string extracted=Path.Combine(root,"extracted-"+Guid.NewGuid().ToString("N"));
