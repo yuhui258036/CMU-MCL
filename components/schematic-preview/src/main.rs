@@ -38,6 +38,9 @@ enum Command {
     Zoom {
         factor: f32,
     },
+    Spectator {
+        enabled: bool,
+    },
     Stage {
         left: f32,
         top: f32,

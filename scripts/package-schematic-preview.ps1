@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory=$true)][string]$PrivateKeyPath,
     [Parameter(Mandatory=$true)][string]$OutputDirectory,
     [string]$MinLauncherVersion='0.3.48.13',
-    [string]$Notes='内置基础材质，支持多资源包优先级和缺失资源回退；客户端 0.3.48.14 起提供材质管理。'
+    [string]$Notes='点击画面按 V 切换自由视角。拖动鼠标转向，WASD 移动，空格上升，Ctrl 下降，滚轮调速，Shift 加速，R 重置。'
 )
 $ErrorActionPreference='Stop'
 $repo=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))

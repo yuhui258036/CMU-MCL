@@ -35,6 +35,10 @@ internal sealed class SchematicPreviewSession : IDisposable
     internal int SurfaceHeight { get; private set; }
     internal double DpiScale { get; private set; }
     internal bool SurfaceVisible { get; private set; }
+    internal bool SupportsSpectator { get; private set; }
+    internal bool Spectator { get; private set; }
+    internal double FlightSpeed { get; private set; }
+    internal event Action? NavigationChanged;
 
     private SchematicPreviewSession(string executable, string input, string pack, IntPtr parent, int? meshThreads, IReadOnlyList<SchematicPreviewPack>? packs)
     {
@@ -97,14 +101,30 @@ internal sealed class SchematicPreviewSession : IDisposable
                 if (kind == "ready")
                 {
                     ReadSurface(message.RootElement);
+                    // An old API 2 worker rejects unknown commands. Negotiate this capability
+                    // from the running worker, not from the installed version number.
+                    SupportsSpectator = ReadNavigation(message.RootElement);
                     Summary = $"{message.RootElement.GetProperty("blocks").GetInt64():N0} 个方块 · {message.RootElement.GetProperty("triangles").GetInt64():N0} 个三角形";
                     _pending?.TrySetResult(true);
                 }
                 else if (kind == "ack") { ReadSurface(message.RootElement); _pending?.TrySetResult(true); }
+                else if (kind == "navigation" && SupportsSpectator && ReadNavigation(message.RootElement))
+                    NavigationChanged?.Invoke();
             }
             if (!Disposed) throw new IOException("预览进程已退出，请重新打开预览。");
         }
         catch (Exception ex) { _pending?.TrySetException(ex); _lifetime.Cancel(); if (!Disposed) Failed?.Invoke(ex.Message); }
+    }
+
+    private bool ReadNavigation(JsonElement message)
+    {
+        if (!message.TryGetProperty("spectator", out var enabled) ||
+            enabled.ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
+            !message.TryGetProperty("speed", out var speed) || speed.ValueKind != JsonValueKind.Number ||
+            !speed.TryGetDouble(out double value) || !(value > 0 && value <= 1024)) return false;
+        Spectator = enabled.GetBoolean();
+        FlightSpeed = value;
+        return true;
     }
 
     private async Task Wait(Task task, CancellationToken cancellation, int milliseconds)

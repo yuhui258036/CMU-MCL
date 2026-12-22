@@ -1,20 +1,29 @@
-CMUmcl optional native preview component 0.2.3, API 2.
+CMUmcl optional native preview component 0.2.4, API 2.
 
 Upstream: https://github.com/Arcadi4/LitematicaPreview/tree/v0.5.2
-Upstream commit: bdd61b6d5a048061c430a999032d9e2a3df01ded
-The src/render files, except mod.rs, are copied from src-tauri/src/render at v0.5.2.
-All these upstream renderer files are unmodified, including context.rs.
+Upstream annotated tag: bdd61b6d5a048061c430a999032d9e2a3df01ded
+Upstream commit: 37288f32b270e625697155b94d2061f6ecb328ff
+The src/render files, except mod.rs and camera.rs, are unchanged from
+src-tauri/src/render at v0.5.2. The camera adapts fly_look and fly_move from
+Arcadi4/LitematicaPreview app/src/render/camera.rs at commit
+5efaadc7e58cbbd0a912dcc8506995368c32ad3c (AGPL-3.0-only).
+The local Win32 adapter adds held-key movement, mouse dragging, speed control,
+focus handling and optional API 2 spectator capability reporting.
 The adapter creates a dedicated native child viewport at startup, then calls
 NativeRenderer::new_from_hwnd, the upstream progressive attach_batch pipeline
 and direct DX12 swapchain presentation. There is no reparented desktop app,
 GPU readback, image encoding or image transport in the production path.
-No renderer, camera, mesher or schematic parser has been reimplemented.
+The renderer, mesher, and schematic parser are unchanged.
 Core: 87838a6dcca60010f2af63dd6c733a5010ec6a27 (Cargo.lock pins dependencies).
 License: AGPL-3.0-only, see upstream/LICENSE and upstream/NOTICE.
 
 Build with Rust stable MSVC, Visual Studio x64 C++ tools and Windows SDK:
   powershell -File scripts/build-schematic-preview.ps1
 Install locally from the launcher's schematics page by selecting component.json.
+Click the view and press V to toggle flight. WASD moves horizontally, Space
+rises, Ctrl descends, Shift boosts and the wheel sets speed. Drag to look.
+Escape leaves flight. Home or R restores the full model. In orbit mode,
+right-drag or Shift + left-drag pans, left-drag orbits and the wheel zooms.
 The worker embeds resources/base-pack.zip, the unchanged Assets/pack.zip from
 upstream v0.5.2. No external base-pack installation is needed. Minecraft assets
 retain their separate copyright and are not licensed under AGPL; see

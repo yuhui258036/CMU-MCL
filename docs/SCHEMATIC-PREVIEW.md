@@ -1,5 +1,24 @@
 # 原理图预览扩展
 
+## 自由视角
+
+扩展 0.2.4 支持在建筑内部移动。先用滚轮放大感兴趣的区域，再点击画面按 `V`，或点击工具栏的“自由视角”。按下 `W`、`A`、`S`、`D` 也会直接进入飞行。使用旧版启动器时，安装新版扩展后仍可用键盘切换。
+
+| 操作 | 环绕视角 | 自由视角 |
+| --- | --- | --- |
+| 左键拖动 | 围绕目标旋转 | 在当前位置转头 |
+| 右键拖动 | 平移，也可按住 Shift 拖动左键 | 在当前位置转头 |
+| 滚轮 | 缩放 | 向上加速、向下减速 |
+| WASD | 进入飞行 | 向前、向左、向后、向右水平移动 |
+| 空格 / Ctrl | — | 上升 / 下降 |
+| 按住 Shift | 配合左键平移 | 以四倍速度移动 |
+| V / Esc | V 进入飞行 | 退出飞行，保留当前位置和朝向 |
+| R / Home | 恢复全景 | 停止飞行并恢复全景 |
+
+飞行时可以穿过方块。用工具栏的“向前靠近”和“向后退远”沿视线微调，或使用键盘的加减号。移出焦点或最小化窗口会停止移动。按 Tab 可将焦点交回启动器。
+
+相机移动参考 [LitematicaPreview 的旁观模式](https://github.com/Arcadi4/LitematicaPreview/blob/5efaadc7e58cbbd0a912dcc8506995368c32ad3c/app/src/render/camera.rs)。扩展仍使用 API 2。只有运行中的扩展明确报告支持自由视角时，启动器才显示切换按钮。
+
 启动器内置原理图浏览功能。原生预览由独立安装的扩展提供，客户端和扩展分别更新。以下说明适用于 API 2。
 
 ## 安装与升级
@@ -24,8 +43,8 @@ ZIP 仅允许同一 HTTPS 主机、默认端口及 `/components/schematic-previe
 
 ## 实现与复用范围
 
-- 固定上游 LitematicaPreview v0.5.2，commit `bdd61b6d5a048061c430a999032d9e2a3df01ded`。共享核心固定 `87838a6dcca60010f2af63dd6c733a5010ec6a27`，依赖由 Cargo.lock 固定。
-- `components/schematic-preview/src/render` 中除模块入口 `mod.rs` 外，其余 10 个 Rust/WGSL 文件均与上游对应文件逐字节相同，包括 `context.rs`。已移除前一版延迟上传补丁。
+- 渲染管线基于上游 LitematicaPreview v0.5.2，对应提交 `37288f32b270e625697155b94d2061f6ecb328ff`。共享核心固定 `87838a6dcca60010f2af63dd6c733a5010ec6a27`，依赖由 Cargo.lock 固定。
+- `components/schematic-preview/src/render` 中保留 v0.5.2 的渲染管线。模块入口和相机有本地适配，来源与版本见 [SOURCE.txt](../components/schematic-preview/SOURCE.txt)。
 - 直接调用上游 `NativeRenderer::new_from_hwnd`，复用相机、材质分层、着色器、原生 Direct3D12 交换链、渐进批次上传、GPU 上传限流及完成等待。不重写解析、网格化或渲染器。
 - WPF `SchematicPreviewHost` 创建专用承载区。worker 从创建时就是这个区域的子窗口，具有独立消息循环和渲染器。没有启动并重设上游完整桌面窗口的父窗口，也不包含 Tauri/WebView2 界面。
 - 鼠标拖动、Shift 平移、滚轮、方向键、Home/R 和 +/- 直接由 worker 原生窗口处理。Tab 可返回启动器控件，WPF 键盘导航也可进入视口。原生消息队列合并连续移动事件，按需呈现，空闲不轮询绘制。
@@ -47,7 +66,7 @@ ZIP 仅允许同一 HTTPS 主机、默认端口及 `/components/schematic-previe
 
 materials.rs 的 PackLayer 和 compose_resource_packs 直接复用 LitematicaPreview v0.5.2 src-tauri/src/preview.rs。实际叠加仍由上游 litematica-preview-core / ResourcePack::overlay 处理，没有重写材质解析或网格化。
 
-src/render 下原有 10 个上游文件保持不变（Windows Git 行尾归一化后内容与上游相同），线程调度、上传限流和直接 DX12 展示方式不变，无 PNG 传图。
+材质包叠加沿用原有线程调度、上传限流和 DX12 直接呈现方式。
 
 API 2 的旧单包请求继续有效，0.3.48.13 可独立更新到扩展 0.2.3 并获得基础回退。首次免选文件和多包管理需要一次客户端 UI 适配（0.3.48.14）。旧扩展 0.2.2 在新客户端仍走原单包入口。
 

@@ -3,6 +3,7 @@ use litematica_preview_core::{MeshBatch, PreviewInfo};
 use std::io::{self, BufRead, Read};
 use std::ptr::{null, null_mut};
 use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT},
@@ -36,11 +37,52 @@ impl Drop for Wake {
     }
 }
 
+const DEFAULT_SPEED: f32 = 10.89;
+const MOVE_KEYS: [u16; 7] = [VK_W, VK_S, VK_D, VK_A, VK_SPACE, VK_CONTROL, VK_SHIFT];
+
+#[derive(Default)]
+struct Movement {
+    held: [bool; 7],
+    last: Option<Instant>,
+}
+
+impl Movement {
+    fn axes(&self) -> [f32; 3] {
+        std::array::from_fn(|i| self.held[i * 2] as i8 as f32 - self.held[i * 2 + 1] as i8 as f32)
+    }
+
+    fn key(&mut self, key: u16, pressed: bool) -> bool {
+        let Some(index) = MOVE_KEYS.iter().position(|&k| k == key) else {
+            return false;
+        };
+        self.held[index] = pressed;
+        if self.axes() == [0.; 3] {
+            self.last = None;
+        } else if self.last.is_none() {
+            self.last = Some(Instant::now());
+        }
+        true
+    }
+
+    fn step(&mut self, now: Instant, speed: f32) -> Option<([f32; 3], f32)> {
+        let previous = self.last.as_mut()?;
+        let elapsed = now.saturating_duration_since(*previous);
+        if elapsed < Duration::from_millis(1) {
+            return None;
+        }
+        *previous = now;
+        let boost = if self.held[6] { 4. } else { 1. };
+        Some((self.axes(), elapsed.as_secs_f32().min(0.1) * speed * boost))
+    }
+}
+
 struct Viewport {
     renderer: NativeRenderer,
     hwnd: HWND,
     parent: HWND,
     previous: Option<(f32, f32)>,
+    movement: Movement,
+    speed: f32,
     scale: f64,
     size: (u32, u32),
     frames: u64,
@@ -50,7 +92,75 @@ struct Viewport {
     resize_pending: bool,
 }
 
+#[cfg(test)]
+mod movement_tests {
+    use super::*;
+
+    #[test]
+    fn motion_is_time_based_cancels_opposites_and_stops_when_released() {
+        let mut motion = Movement::default();
+        assert!(!motion.key(VK_R, true));
+        motion.key(VK_SHIFT, true);
+        assert!(motion.last.is_none());
+        motion.key(VK_W, true);
+        let start = motion.last.unwrap();
+        motion.key(VK_W, true);
+        assert_eq!(motion.last, Some(start));
+        let (axes, distance) = motion.step(start + Duration::from_millis(25), 10.).unwrap();
+        assert_eq!(axes, [1., 0., 0.]);
+        assert!((distance - 1.).abs() < 1e-5);
+        motion.key(VK_S, true);
+        assert!(motion.last.is_none());
+        motion.key(VK_W, false);
+        motion.key(VK_A, true);
+        motion.key(VK_CONTROL, true);
+        assert_eq!(motion.axes(), [-1., -1., -1.]);
+        motion.key(VK_SHIFT, false);
+        let (_, capped) = motion.step(start + Duration::from_secs(10), 10.).unwrap();
+        assert!((capped - 1.).abs() < 1e-5);
+        for key in [VK_S, VK_A, VK_CONTROL] {
+            motion.key(key, false);
+        }
+        assert!(motion.last.is_none());
+    }
+}
+
 impl Viewport {
+    fn navigation(&mut self) {
+        emit(serde_json::json!({"event":"navigation",
+            "spectator":self.renderer.camera().flying(),"speed":self.speed}));
+    }
+
+    fn set_flying(&mut self, enabled: bool) {
+        self.movement = Movement::default();
+        self.renderer.mark_user_interaction();
+        self.renderer.camera().set_flying(enabled);
+        self.navigation();
+    }
+
+    fn reset(&mut self) {
+        self.movement = Movement::default();
+        self.speed = DEFAULT_SPEED;
+        self.renderer.camera().fit();
+        self.navigation();
+    }
+
+    fn advance(&mut self) -> bool {
+        if self.movement.last.is_none() {
+            return false;
+        }
+        if !self.visible() || unsafe { GetFocus() } != self.hwnd {
+            self.movement = Movement::default();
+            return false;
+        }
+        if let Some(([forward, right, up], travel)) = self.movement.step(Instant::now(), self.speed)
+        {
+            self.renderer.camera().fly_move(forward, right, up, travel);
+            return true;
+        }
+        false
+    }
+
     fn sync_bounds(&mut self) -> Result<(), String> {
         unsafe {
             if IsWindow(self.parent) == 0 {
@@ -134,7 +244,15 @@ impl Viewport {
                 width,
                 height,
             } => self.renderer.set_stage(left, top, width, height),
-            Command::Fit => self.renderer.camera().fit(),
+            Command::Fit => self.reset(),
+            Command::Spectator { enabled } => {
+                self.set_flying(enabled);
+                if enabled {
+                    unsafe {
+                        SetFocus(self.hwnd);
+                    }
+                }
+            }
             Command::Orbit { x, y } if x.is_finite() && y.is_finite() => {
                 self.renderer.mark_user_interaction();
                 self.renderer
@@ -170,25 +288,35 @@ impl Viewport {
             }
             WM_SIZE | WM_DPICHANGED_AFTERPARENT | WM_DPICHANGED => self.resize_pending = true,
             WM_SHOWWINDOW | WM_DISPLAYCHANGE => self.renderer.camera().mark_dirty(),
-            WM_LBUTTONDOWN => {
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
                 SetFocus(hwnd);
                 SetCapture(hwnd);
                 self.previous = Some(((l as i16) as f32, ((l >> 16) as i16) as f32));
                 return Some(0);
             }
-            WM_LBUTTONUP => {
+            WM_LBUTTONUP | WM_RBUTTONUP => {
                 self.previous = None;
-                ReleaseCapture();
+                if GetCapture() == hwnd {
+                    ReleaseCapture();
+                }
                 return Some(0);
             }
-            WM_CAPTURECHANGED | WM_KILLFOCUS => self.previous = None,
-            WM_MOUSEMOVE if w & 1 != 0 => {
+            WM_CAPTURECHANGED => self.previous = None,
+            WM_KILLFOCUS | WM_CANCELMODE => {
+                self.previous = None;
+                self.movement = Movement::default();
+                if GetCapture() == hwnd {
+                    ReleaseCapture();
+                }
+            }
+            WM_MOUSEMOVE if w & 3 != 0 => {
                 let now = ((l as i16) as f32, ((l >> 16) as i16) as f32);
                 if let Some(previous) = self.previous {
                     let dx = (now.0 - previous.0) / self.scale as f32;
                     let dy = (now.1 - previous.1) / self.scale as f32;
                     self.renderer.mark_user_interaction();
-                    if w & 4 != 0 {
+                    // Right drag or Shift + left drag pans in orbit mode.
+                    if w & 6 != 0 && !self.renderer.camera().flying() {
                         self.renderer.camera().pan(dx, dy);
                     } else {
                         self.renderer.camera().orbit(dx, dy);
@@ -200,24 +328,45 @@ impl Viewport {
             }
             WM_MOUSEWHEEL => {
                 self.renderer.mark_user_interaction();
-                self.renderer
-                    .camera()
-                    .zoom_wheel(-((w >> 16) as i16) as f32, 0);
+                let delta = ((w >> 16) as i16) as f32;
+                if self.renderer.camera().flying() {
+                    self.speed = (self.speed * 1.25_f32.powf(delta / 120.)).clamp(0.25, 256.);
+                    self.navigation();
+                } else {
+                    self.renderer.camera().zoom_wheel(-delta, 0);
+                }
                 self.inputs += 1;
                 return Some(0);
             }
+            WM_KEYUP => {
+                self.movement.key(w as u16, false);
+                return Some(0);
+            }
             WM_KEYDOWN => {
+                let key = w as u16;
+                let repeated = l & (1 << 30) != 0;
+                let flying = self.renderer.camera().flying();
+                if !repeated && !flying && matches!(key, VK_W | VK_A | VK_S | VK_D) {
+                    self.set_flying(true);
+                }
+                if self.renderer.camera().flying() && self.movement.key(key, true) {
+                    self.inputs += 1;
+                    return Some(0);
+                }
                 let shift = GetKeyState(VK_SHIFT as i32) < 0;
                 self.renderer.mark_user_interaction();
-                match w as u16 {
+                match key {
+                    VK_V if !repeated => self.set_flying(!flying),
+                    VK_ESCAPE if flying => self.set_flying(false),
                     VK_LEFT => self.renderer.camera().arrow(-20., 0., shift),
                     VK_RIGHT => self.renderer.camera().arrow(20., 0., shift),
                     VK_UP => self.renderer.camera().arrow(0., -20., shift),
                     VK_DOWN => self.renderer.camera().arrow(0., 20., shift),
-                    VK_HOME | 0x52 => self.renderer.camera().fit(),
+                    VK_HOME | VK_R => self.reset(),
                     VK_ADD | VK_OEM_PLUS => self.renderer.camera().zoom(0.85),
                     VK_SUBTRACT | VK_OEM_MINUS => self.renderer.camera().zoom(1.18),
                     VK_TAB => {
+                        self.movement = Movement::default();
                         PostMessageW(self.parent, WM_APP + 2, shift as usize, 0);
                         return Some(0);
                     }
@@ -266,11 +415,15 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 | WM_DISPLAYCHANGE
                 | WM_LBUTTONDOWN
                 | WM_LBUTTONUP
+                | WM_RBUTTONDOWN
+                | WM_RBUTTONUP
+                | WM_CANCELMODE
                 | WM_CAPTURECHANGED
                 | WM_KILLFOCUS
                 | WM_MOUSEMOVE
                 | WM_MOUSEWHEEL
                 | WM_KEYDOWN
+                | WM_KEYUP
                 | WM_DESTROY
         )
     {
@@ -359,6 +512,8 @@ pub fn run(request: Request) -> Result<(), String> {
         hwnd: window.0,
         parent,
         previous: None,
+        movement: Movement::default(),
+        speed: DEFAULT_SPEED,
         scale: 1.,
         size: (1, 1),
         frames: 0,
@@ -508,7 +663,7 @@ fn event_loop(
             break;
         }
         view.apply_size();
-        if refresh {
+        if view.advance() || refresh {
             view.present()?;
         }
         for _ in 0..8 {
@@ -531,7 +686,8 @@ fn event_loop(
                     emit(
                         serde_json::json!({"event":"ready","mode":"native-dx12","hwnd":view.hwnd as isize,
                         "blocks":info.block_count,"triangles":info.triangle_count,"frames":view.frames,
-                        "inputs":view.inputs,"width":view.size.0,"height":view.size.1,"scale":view.scale,"visible":view.visible()}),
+                        "inputs":view.inputs,"width":view.size.0,"height":view.size.1,"scale":view.scale,"visible":view.visible(),
+                        "spectator":view.renderer.camera().flying(),"speed":view.speed}),
                     );
                 }
                 Work::Command(command) => view.command(command)?,
@@ -548,7 +704,11 @@ fn event_loop(
                 if MsgWaitForMultipleObjectsEx(
                     1,
                     &handle,
-                    INFINITE,
+                    if view.movement.last.is_some() {
+                        16
+                    } else {
+                        INFINITE
+                    },
                     QS_ALLINPUT,
                     MWMO_INPUTAVAILABLE,
                 ) == WAIT_FAILED

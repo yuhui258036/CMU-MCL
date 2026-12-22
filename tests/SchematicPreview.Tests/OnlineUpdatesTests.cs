@@ -247,7 +247,8 @@ internal static partial class Program
         typeof(InstanceContentView).GetMethod("ShowSchematicExtension",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(view,null);
         await Task.Delay(200);
         var body=(ContentControl)typeof(InstanceContentView).GetField("_body",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(view)!;
-        var panel=(StackPanel)((ScrollViewer)body.Content).Content;
+        var card=(Border)((ScrollViewer)body.Content).Content;
+        var panel=(StackPanel)card.Child;
         var actions=panel.Children.OfType<WrapPanel>().Single();var install=actions.Children.OfType<Button>().First(b=>Equals(b.Content,"安装扩展"));
         Check(install.IsEnabled && transport.ArchiveRequests==0,"extension page shows verified offer without automatic install");
         install.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Task.Delay(100);

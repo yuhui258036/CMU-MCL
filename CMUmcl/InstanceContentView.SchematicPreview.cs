@@ -108,7 +108,8 @@ internal sealed partial class InstanceContentView
         var actions = new WrapPanel(); Grid.SetRow(actions, 1); panel.Children.Add(actions);
         actions.Children.Add(Button("← 返回原理图", () => { StopSchematicPreview(); _generation++; ShowSchematics(); _status.Text = ""; }));
         actions.Children.Add(stack?Button("材质包",()=>ShowSchematicMaterials(path)):Button("更换资源包", () => { _previewPack = null; OpenSchematicPreview(path); }));
-        var camera = new WrapPanel { IsEnabled = false }; actions.Children.Add(camera);
+        // Keep all controls in the same wrap panel so narrow viewports can wrap per button.
+        int firstCameraButton = actions.Children.Count;
         var viewport = new SchematicPreviewHost { Margin = new Thickness(4) }; _previewViewport = viewport;
         Grid.SetRow(viewport, 2); panel.Children.Add(viewport);
         viewport.SurfaceDestroyed += () => {
@@ -121,7 +122,7 @@ internal sealed partial class InstanceContentView
             if (session == null || cancellation.IsCancellationRequested) return;
             try { await session.CommandAsync(command, cancellation.Token); }
             catch (OperationCanceledException) { }
-            catch (Exception ex) { if (!Closed && generation == _generation) { camera.IsEnabled = false; _status.Text = "预览已停止：" + ex.Message; StopSchematicPreview(); } }
+            catch (Exception ex) { if (!Closed && generation == _generation) { EnableCamera(false); _status.Text = "预览已停止：" + ex.Message; StopSchematicPreview(); } }
         }
         bool resizing = false, resizeAgain = false;
         async void Resize()
@@ -133,11 +134,26 @@ internal sealed partial class InstanceContentView
             finally { resizing = false; }
         }
         viewport.BoundsChanged += Resize;
-        camera.Children.Add(Button("左转", async () => await Send(new { command = "orbit", x = -90, y = 0 })));
-        camera.Children.Add(Button("右转", async () => await Send(new { command = "orbit", x = 90, y = 0 })));
-        camera.Children.Add(Button("放大", async () => await Send(new { command = "zoom", factor = 0.8 })));
-        camera.Children.Add(Button("缩小", async () => await Send(new { command = "zoom", factor = 1.25 })));
-        camera.Children.Add(Button("重置视角", async () => await Send(new { command = "fit" })));
+        var flight = Button("自由视角 (V)", async () =>
+        {
+            if (_schematicPreview is { SupportsSpectator: true } current)
+                await Send(new { command = "spectator", enabled = !current.Spectator });
+        });
+        flight.Visibility = Visibility.Collapsed;
+        actions.Children.Add(flight);
+        actions.Children.Add(Button("左转", async () => await Send(new { command = "orbit", x = -90, y = 0 })));
+        actions.Children.Add(Button("右转", async () => await Send(new { command = "orbit", x = 90, y = 0 })));
+        var closer = Button("放大", async () => await Send(new { command = "zoom", factor = 0.8 }));
+        var farther = Button("缩小", async () => await Send(new { command = "zoom", factor = 1.25 }));
+        actions.Children.Add(closer);
+        actions.Children.Add(farther);
+        actions.Children.Add(Button("重置视角", async () => await Send(new { command = "fit" })));
+        void EnableCamera(bool enabled)
+        {
+            for (int i = firstCameraButton; i < actions.Children.Count; i++)
+                actions.Children[i].IsEnabled = enabled;
+        }
+        EnableCamera(false);
         _status.Text = "正在加载预览…";
         try
         {
@@ -148,11 +164,31 @@ internal sealed partial class InstanceContentView
             _schematicPreview = session;
             session.Failed += message => Dispatcher.BeginInvoke(new Action(() => {
                 if (!Closed && generation == _generation && !cancellation.IsCancellationRequested) {
-                    camera.IsEnabled = false; _status.Text = "预览已停止：" + message; StopSchematicPreview();
+                    EnableCamera(false); _status.Text = "预览已停止：" + message; StopSchematicPreview();
                 }
             }));
-            camera.IsEnabled = true; Resize();
-            _status.Text = session.Summary + (stack?$" · 基础材质 + {packs!.Count} 个自定义包":"") + " · 拖动旋转 · Shift 拖动平移 · 滚轮缩放";
+            string summary = session.Summary + (stack ? $" · 基础材质 + {packs!.Count} 个自定义包" : "");
+            void UpdateNavigation()
+            {
+                if (Closed || cancellation.IsCancellationRequested || !ReferenceEquals(session, _schematicPreview)) return;
+                bool flying = session.Spectator;
+                flight.Content = flying ? "退出自由视角 (Esc)" : "自由视角 (V)";
+                closer.Content = flying ? "向前靠近" : "放大";
+                farther.Content = flying ? "向后退远" : "缩小";
+                _status.Text = flying
+                    ? $"自由视角 · {session.FlightSpeed:0.##} 格/秒 · 拖动转向 · WASD 移动 · 空格上升 · Ctrl 下降 · Shift 加速 · 滚轮调速 · R 重置"
+                    : summary + (session.SupportsSpectator
+                        ? " · 左键旋转 · 右键平移 · 滚轮缩放 · V 自由视角"
+                        : " · 拖动旋转 · Shift 拖动平移 · 滚轮缩放");
+            }
+            if (session.SupportsSpectator)
+            {
+                flight.Visibility = Visibility.Visible;
+                session.NavigationChanged += () => Dispatcher.BeginInvoke(new Action(UpdateNavigation));
+            }
+            EnableCamera(true);
+            UpdateNavigation();
+            Resize();
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { if (!Closed && generation == _generation) { _status.Text = "预览失败：" + ex.Message; StopSchematicPreview(); } }

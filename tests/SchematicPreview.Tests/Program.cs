@@ -86,6 +86,7 @@ internal static partial class Program
             PostMessage(session.NativeWindow, 0x100, new IntPtr(0x27), IntPtr.Zero);
             await Task.Delay(150); await session.CommandAsync(new {command="status"}, CancellationToken.None);
             Check(session.NativeInputEvents >= inputs+3, "native pointer drag wheel and arrow key reach renderer without IPC");
+            if (session.SupportsSpectator) await FlightChecks(session);
             long startFrames=session.PresentedFrames, startInputs=session.NativeInputEvents;
             PostMessage(session.NativeWindow,0x201,new IntPtr(1),Point(180,180));
             for(int i=0;i<180;i++) { PostMessage(session.NativeWindow,0x200,new IntPtr(1),Point(180+i,180+i%30)); await Task.Delay(6); }
@@ -110,8 +111,10 @@ internal static partial class Program
             await session.CommandAsync(new {command="resize"}, CancellationToken.None);
             Check(session.SurfaceVisible, "restoring launcher resumes native presentation");
             var popup=new Window { Owner=testWindow,Width=200,Height=160,Left=200,Top=180,Topmost=true,WindowStyle=WindowStyle.None,Background=new SolidColorBrush(System.Windows.Media.Color.FromRgb(200,30,180)) };
-            popup.Show(); await Task.Delay(200);
-            using(var sample=new Bitmap(1,1)) { using(var graphics=Graphics.FromImage(sample)) graphics.CopyFromScreen(250,230,0,0,new System.Drawing.Size(1,1)); var pixel=sample.GetPixel(0,0); Check(pixel.R==200 && pixel.G==30 && pixel.B==180,"owned popup correctly occludes native GPU child"); }
+            popup.Show(); await Task.Delay(200); DwmFlush();
+            // Window placement uses DIPs, but screen capture expects physical pixels.
+            GetWindowRect(new System.Windows.Interop.WindowInteropHelper(popup).Handle, out var bounds);
+            using(var sample=new Bitmap(1,1)) { using(var graphics=Graphics.FromImage(sample)) graphics.CopyFromScreen((bounds.Left+bounds.Right)/2,(bounds.Top+bounds.Bottom)/2,0,0,new System.Drawing.Size(1,1)); var pixel=sample.GetPixel(0,0); Check(pixel.R==200 && pixel.G==30 && pixel.B==180,"owned popup correctly occludes native GPU child"); }
             popup.Close(); await Task.Delay(100);
             await session.CommandAsync(new { command = "fit" }, CancellationToken.None);
             await Capture(session.NativeWindow, "restored.png");
@@ -147,6 +150,49 @@ internal static partial class Program
         var leaked = Directory.GetDirectories(Path.GetTempPath(), "CMUmcl-preview-*").Except(temporaryBefore).ToArray();
         Check(leaked.Length == 0, "success failure cancel timeout and crash leave no snapshots");
     }
+    private static async Task FlightChecks(SchematicPreviewSession session)
+    {
+        Task Status() => session.CommandAsync(new { command = "status" }, CancellationToken.None);
+        void Key(int key, bool down) => PostMessage(session.NativeWindow, down ? 0x100u : 0x101u, new IntPtr(key), IntPtr.Zero);
+        await session.CommandAsync(new { command = "fit" }, CancellationToken.None);
+        await session.CommandAsync(new { command = "zoom", factor = 0.6 }, CancellationToken.None);
+        Key(0x56, true); Key(0x56, false);
+        await Task.Delay(120); await Status();
+        Check(session.Spectator && session.FlightSpeed > 0, "V enters spectator on a focused child viewport");
+        double speed = session.FlightSpeed;
+        PostMessage(session.NativeWindow, 0x20A, new IntPtr(120 << 16), IntPtr.Zero);
+        await Task.Delay(100); await Status();
+        Check(session.FlightSpeed > speed, "wheel changes flight speed");
+        string before = await Capture(session.NativeWindow, "flight-start.png");
+        long frames = session.PresentedFrames;
+        Key(0x57, true);
+        await Task.Delay(350);
+        Key(0x57, false);
+        await Task.Delay(100); await Status();
+        Check(session.PresentedFrames >= frames + 2, "holding W moves continuously without key repeat");
+        frames = session.PresentedFrames;
+        string moved = await Capture(session.NativeWindow, "flight-moved.png");
+        await Status();
+        Check(session.PresentedFrames == frames && moved != before, "key up stops flight rendering at the new position");
+        PostMessage(session.NativeWindow, 0x201, new IntPtr(1), Point(300,250));
+        PostMessage(session.NativeWindow, 0x200, new IntPtr(1), Point(357,280));
+        PostMessage(session.NativeWindow, 0x202, IntPtr.Zero, Point(357,280));
+        Check(moved != await Capture(session.NativeWindow, "flight-look.png"), "drag changes spectator direction");
+        Key(0x44, true); await Task.Delay(100);
+        PostMessage(session.NativeWindow, 0x0008, IntPtr.Zero, IntPtr.Zero);
+        await Task.Delay(100); await Status();
+        frames = session.PresentedFrames;
+        await Task.Delay(200); await Status();
+        Check(session.PresentedFrames == frames, "focus loss clears held keys even without key up");
+        Key(0x44, false); Key(0x1B, true); Key(0x1B, false);
+        await Task.Delay(100); await Status();
+        Check(!session.Spectator, "Escape leaves spectator");
+        await session.CommandAsync(new { command = "spectator", enabled = true }, CancellationToken.None);
+        Check(session.Spectator, "optional API 2 spectator command enters flight");
+        await session.CommandAsync(new { command = "fit" }, CancellationToken.None);
+        Check(!session.Spectator && session.FlightSpeed == speed, "reset returns to orbit and restores speed");
+    }
+
     private static async Task Ui(string input, string pack)
     {
         string game = Path.Combine(_output, "game"); Directory.CreateDirectory(Path.Combine(game, "schematics"));
@@ -176,6 +222,24 @@ internal static partial class Program
         var session = (SchematicPreviewSession)sessionField.GetValue(view)!; int id = session.WorkerId;
         var viewport=(SchematicPreviewHost)typeof(InstanceContentView).GetField("_previewViewport",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(view)!;
         Check(Math.Abs(session.DpiScale-GetDpiForWindow(viewport.ParentHandle)/96.0)<0.01,"native viewport matches launcher DPI context");
+        var body = (ContentControl)typeof(InstanceContentView).GetField("_body", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(view)!;
+        var toolbar = ((Grid)body.Content).Children.OfType<WrapPanel>().Single();
+        var flight = toolbar.Children.OfType<Button>().Single(b => Equals(b.Content, "自由视角 (V)"));
+        Check(flight.IsVisible == session.SupportsSpectator, "toolbar follows the running worker's capabilities");
+        if (session.SupportsSpectator)
+        {
+            flight.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(250);
+            Check(session.Spectator && Equals(flight.Content, "退出自由视角 (Esc)"), "toolbar enters spectator and reflects the native state");
+            var info = new GuiThreadInfo { Size=Marshal.SizeOf(typeof(GuiThreadInfo)) };
+            Check(GetGUIThreadInfo(GetWindowThreadProcessId(session.NativeWindow,out _),ref info) && info.Focus==session.NativeWindow,
+                  "entering spectator focuses the native viewport for immediate WASD");
+            await Capture(new System.Windows.Interop.WindowInteropHelper(window).Handle, "page-flight.png");
+            PostMessage(session.NativeWindow,0x100,new IntPtr(0x52),IntPtr.Zero);
+            PostMessage(session.NativeWindow,0x101,new IntPtr(0x52),IntPtr.Zero);
+            await Task.Delay(150);
+            Check(!session.Spectator && Equals(flight.Content, "自由视角 (V)"), "native reset updates the WPF toolbar");
+        }
         PostMessage(session.NativeWindow,0x201,new IntPtr(1),Point(50,50)); PostMessage(session.NativeWindow,0x202,IntPtr.Zero,Point(50,50)); await Task.Delay(100);
         uint thread=GetWindowThreadProcessId(session.NativeWindow,out _);
         var focus=new GuiThreadInfo {Size=Marshal.SizeOf(typeof(GuiThreadInfo))};

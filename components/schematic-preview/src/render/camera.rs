@@ -1,4 +1,4 @@
-//! Orbit, pan, and zoom camera. Input handling lives outside this module.
+//! Orbit and spectator camera. Input handling lives outside this module.
 //! Mutating calls mark the camera dirty for the on-demand frame policy in
 //! [`super::context`].
 
@@ -12,6 +12,9 @@ const FOV_DEGREES: f32 = 28.0;
 const HALF_FOV_TAN: f32 = 0.249_328_0;
 /// Orbit sensitivity in radians per CSS pixel.
 const ORBIT_SPEED: f32 = 0.008;
+// Spectator controls adapted from Arcadi4/LitematicaPreview (see SOURCE.txt).
+const FLY_LOOK_SPEED: f32 = 0.0026;
+const FLY_FOV_DEGREES: f32 = 60.0;
 /// Maximum absolute pitch in radians.
 const PITCH_LIMIT: f32 = 1.5;
 /// Divisor for the fit margin.
@@ -63,6 +66,7 @@ pub struct Camera {
     grid_visible: bool,
     dirty: bool,
     has_model: bool,
+    flying: bool,
 }
 
 impl Camera {
@@ -81,6 +85,7 @@ impl Camera {
             grid_visible: true,
             dirty: true,
             has_model: false,
+            flying: false,
         }
     }
 
@@ -137,7 +142,10 @@ impl Camera {
             if self.has_model {
                 let ratio = self.distance / self.fitted_distance;
                 self.fitted_distance = self.fitting_distance();
-                self.distance = self.fitted_distance * ratio;
+                // Moving a window or opening the controls must not move a spectator.
+                if !self.flying {
+                    self.distance = self.fitted_distance * ratio;
+                }
             }
         }
         self.dirty = true;
@@ -145,6 +153,10 @@ impl Camera {
 
     /// Apply an orbit delta in pixels.
     pub fn orbit(&mut self, dx: f32, dy: f32) {
+        if self.flying {
+            self.fly_look(dx, dy);
+            return;
+        }
         self.yaw = (self.yaw - dx * ORBIT_SPEED) % (std::f32::consts::PI * 2.0);
         self.pitch = (self.pitch + dy * ORBIT_SPEED).clamp(-PITCH_LIMIT, PITCH_LIMIT);
         self.dirty = true;
@@ -183,6 +195,12 @@ impl Camera {
         if !self.has_model || !factor.is_finite() || factor <= 0.0 {
             return;
         }
+        if self.flying {
+            // The API 2 zoom buttons step along the viewing ray, even inside the bounds.
+            self.target = scale_and_add3(self.target, self.basis(), factor.ln() * 4.0);
+            self.dirty = true;
+            return;
+        }
         let scale = self.fitted_distance;
         // Final geometry may shrink around a deliberately preserved distant
         // view. Let zoom approach the normal range without snapping into it.
@@ -204,8 +222,54 @@ impl Camera {
         }
     }
 
+    pub fn flying(&self) -> bool {
+        self.flying
+    }
+
+    pub fn set_flying(&mut self, enabled: bool) {
+        if self.has_model && enabled != self.flying {
+            self.flying = enabled;
+            self.dirty = true;
+        }
+    }
+
+    fn eye(&self) -> Vec3 {
+        add3(self.target, mul3(self.basis(), self.distance))
+    }
+
+    /// Turn around the eye, not around the centre of the schematic.
+    fn fly_look(&mut self, dx: f32, dy: f32) {
+        if !dx.is_finite() || !dy.is_finite() {
+            return;
+        }
+        let eye = self.eye();
+        self.yaw = (self.yaw - dx * FLY_LOOK_SPEED) % std::f32::consts::TAU;
+        self.pitch = (self.pitch + dy * FLY_LOOK_SPEED).clamp(-PITCH_LIMIT, PITCH_LIMIT);
+        self.target = sub3(eye, mul3(self.basis(), self.distance));
+        self.dirty = true;
+    }
+
+    /// Travel in blocks. Forward and strafe stay horizontal regardless of pitch.
+    pub fn fly_move(&mut self, forward: f32, right: f32, up: f32, travel: f32) {
+        if !self.flying || !travel.is_finite() || travel <= 0.0 {
+            return;
+        }
+        let (sin, cos) = self.yaw.sin_cos();
+        let direction = [
+            -sin * forward + cos * right,
+            up,
+            -cos * forward - sin * right,
+        ];
+        let length = dot3(direction, direction).sqrt();
+        if length.is_finite() && length > f32::EPSILON {
+            self.target = scale_and_add3(self.target, direction, travel / length);
+            self.dirty = true;
+        }
+    }
+
     /// Reset the orientation and refit.
     pub fn fit(&mut self) {
+        self.flying = false;
         self.yaw = DEFAULT_YAW;
         self.pitch = DEFAULT_PITCH;
         self.target = [0.0; 3];
@@ -240,7 +304,7 @@ impl Camera {
     /// geometry bounds shrink without refitting the user-controlled view.
     pub fn frame_camera(&self, grid: bool) -> FrameCamera {
         let direction = self.basis();
-        let eye = add3(self.target, mul3(direction, self.distance));
+        let eye = self.eye();
         let view = math::look_at(eye, self.target, UP);
         let mut nearest = self.distance;
         let mut farthest = self.distance;
@@ -257,8 +321,14 @@ impl Camera {
         let near = (nearest * 0.5)
             .max((-nearest).min(self.fitted_distance) / 1000.0)
             .max(0.01);
+        // Inside a large build, keep blocks a few centimetres from the eye visible.
+        let (fov, near) = if self.flying {
+            (FLY_FOV_DEGREES, near.min(0.02))
+        } else {
+            (FOV_DEGREES, near)
+        };
         let projection = math::perspective(
-            FOV_DEGREES.to_radians(),
+            fov.to_radians(),
             self.aspect,
             near,
             (self.fitted_distance * 24.0).max(farthest * 1.1),
@@ -336,6 +406,67 @@ mod tests {
         let mut camera = Camera::new();
         camera.set_model_bounds([-1.0, -2.0, -3.0], [3.0, 2.0, 1.0]);
         camera
+    }
+
+    #[test]
+    fn spectator_turns_in_place_and_survives_resize_and_final_geometry() {
+        let mut camera = model_camera();
+        let eye = camera.eye();
+        let direction = camera.basis();
+        camera.set_flying(true);
+        camera.clear_dirty();
+        camera.orbit(245., -120.);
+        assert!(camera.dirty());
+        assert_ne!(camera.basis(), direction);
+        assert_projection_eq(camera.eye(), eye);
+        camera.resize(350., 960.);
+        assert_projection_eq(camera.eye(), eye);
+        let world_eye = add3(eye, camera.centre);
+        camera.update_model_bounds([10.; 3], [20.; 3]);
+        assert_projection_eq(add3(camera.eye(), camera.centre), world_eye);
+        camera.set_flying(false);
+        assert_projection_eq(add3(camera.eye(), camera.centre), world_eye);
+    }
+
+    #[test]
+    fn flight_uses_world_vertical_and_normalizes_combined_motion() {
+        let mut camera = model_camera();
+        let start = camera.eye();
+        camera.fly_move(1., 0., 0., 1.);
+        assert_eq!(camera.eye(), start);
+        camera.set_flying(true);
+        camera.fly_move(1., 0., 0., 4.);
+        let forward = sub3(camera.eye(), start);
+        assert!(forward[0] < 0. && forward[2] < 0. && forward[1].abs() < 1e-5);
+        assert!((dot3(forward, forward) - 16.).abs() < 1e-4);
+        let eye = camera.eye();
+        camera.fly_move(1., 1., 1., 4.);
+        let diagonal = sub3(camera.eye(), eye);
+        assert!((dot3(diagonal, diagonal) - 16.).abs() < 1e-4);
+        assert!(diagonal[1] > 0. && diagonal[0].abs() < 1e-5);
+        camera.fly_move(-1., -1., -1., 4.);
+        camera.fly_move(-1., 0., 0., 4.);
+        assert_projection_eq(camera.eye(), start);
+        camera.fly_move(0., 0., -1., 2.);
+        assert_projection_eq(camera.eye(), add3(start, [0., -2., 0.]));
+        camera.fit();
+        assert!(!camera.flying());
+        assert_eq!(camera.eye(), start);
+    }
+
+    #[test]
+    fn close_details_remain_visible_inside_large_builds() {
+        let mut camera = Camera::new();
+        camera.set_model_bounds([-512.; 3], [512.; 3]);
+        camera.set_flying(true);
+        camera.target = mul3(camera.basis(), -camera.distance);
+        let point = mul3(camera.basis(), -0.05);
+        assert!((0.0..1.0).contains(&project(&camera, point)[2]));
+        camera.clear_dirty();
+        camera.fly_move(0., 0., 0., 1.);
+        camera.fly_move(f32::NAN, 0., 0., 1.);
+        camera.orbit(f32::INFINITY, 0.);
+        assert!(!camera.dirty());
     }
 
     fn project(camera: &Camera, point: Vec3) -> Vec3 {
