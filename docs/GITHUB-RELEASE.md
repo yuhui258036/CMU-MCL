@@ -47,6 +47,8 @@
 
 缺少配置时补齐后可重跑失败的作业。如已有签名 Release，也可手动运行 `schematic preview channel` 并指定 `release_tag`。不填写标签或推送 `codex/schematic-preview-channel` 只检查部署连接。
 
+如已从本地签名并部署到服务器，请保留原始 `release/schematic-preview/<版本>` 分支。在同一版源码上创建 `sync/schematic-preview/<版本>` 分支可校验仓库签名密钥、下载并验证线上文件，再将同一份 ZIP 和签名清单同步到 GitHub Release。同步不会重新签发清单或写入服务器，已有的 Release 只做内容比对。
+
 ## 本地脚本
 
 - `scripts/package-net48-release.ps1`：按已构建输出生成 ZIP，并检查是否携带 Key 资源。

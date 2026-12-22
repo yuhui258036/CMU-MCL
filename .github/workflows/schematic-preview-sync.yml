@@ -1,0 +1,104 @@
+name: verify and sync published preview
+
+# Mirror a previously signed server release without rebuilding or redeploying it.
+on:
+  create:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: schematic-preview-channel
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.ref_type == 'branch' && startsWith(github.ref_name, 'sync/schematic-preview/')
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Identify the original release commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#sync/schematic-preview/}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git merge-base --is-ancestor HEAD origin/net48
+          source=$(git rev-parse "refs/remotes/origin/release/schematic-preview/$version")
+          git merge-base --is-ancestor "$source" HEAD
+          git diff --exit-code --quiet "$source" HEAD -- components/schematic-preview scripts/build-schematic-preview.ps1 scripts/package-schematic-preview.ps1 CMUmcl/Content/SchematicPreviewPublicKey.pem
+          grep -Fxq "version = \"$version\"" <(tr -d '\r' < components/schematic-preview/Cargo.toml)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "TAG=schematic-preview-$version" >> "$GITHUB_ENV"
+          echo "SOURCE_COMMIT=$source" >> "$GITHUB_ENV"
+      - name: Test the configured signer against the pinned public key
+        shell: pwsh
+        env:
+          SIGNING_KEY: ${{ secrets.SCHEMATIC_PREVIEW_SIGNING_KEY_PEM }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $encoded = $env:SIGNING_KEY -replace '-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s',''
+          if (!$encoded) { throw 'Missing preview signing key' }
+          try {
+            $key = [Security.Cryptography.CngKey]::Import([Convert]::FromBase64String($encoded), [Security.Cryptography.CngKeyBlobFormat]::Pkcs8PrivateBlob)
+            $signer = [Security.Cryptography.ECDsaCng]::new($key)
+            $public = (Get-Content CMUmcl/Content/SchematicPreviewPublicKey.pem -Raw) -replace '-----BEGIN PUBLIC KEY-----|-----END PUBLIC KEY-----|\s',''
+            if ($public -cne [Convert]::ToBase64String($signer.ExportSubjectPublicKeyInfo())) { throw 'Signing key mismatch' }
+            $challenge = [Security.Cryptography.RandomNumberGenerator]::GetBytes(32)
+            $hash = [Security.Cryptography.HashAlgorithmName]::SHA256
+            $signature = $signer.SignData($challenge, $hash)
+            if (!$signer.VerifyData($challenge, $signature, $hash)) { throw 'Signer self-test failed' }
+            Write-Output 'PASS preview signing key matches the client and signs a fresh challenge'
+          } finally {
+            if ($signer) { $signer.Dispose() }
+            if ($key) { $key.Dispose() }
+          }
+      - name: Fetch and verify the existing signed manifest and package
+        shell: bash
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          set -euo pipefail
+          base='https://csumcl.mcapcs.cn/components/schematic-preview'
+          mkdir verified
+          get() {
+            curl --fail --silent --show-error --max-time 180 --retry 3 --retry-all-errors \
+              -H 'Cache-Control: no-cache' "$base/$1" -o "verified/$1"
+          }
+          get latest.json
+          prefix=$(python - <<'PY'
+          import base64, json, os, pathlib, re
+          root = pathlib.Path('verified')
+          doc = json.loads((root / 'latest.json').read_bytes())
+          release = json.loads(base64.b64decode(doc['payload'], validate=True))
+          assert release['version'] == os.environ['VERSION']
+          assert re.fullmatch('[a-f0-9]{64}', release['sha256'])
+          (root / 'release-info.json').write_text(json.dumps(release, ensure_ascii=False, indent=2), encoding='utf-8')
+          (root / 'notes.txt').write_text(release['notes'], encoding='utf-8')
+          print(release['sha256'][:16])
+          PY
+          )
+          [[ "$prefix" =~ ^[0-9a-f]{16}$ ]]
+          get "SchematicPreview-$VERSION-$prefix.zip"
+          python scripts/verify-schematic-channel.py verified "$TAG"
+      - name: Publish identical signed files or check the existing release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" --json tagName >/dev/null 2>&1; then
+            gh release create "$TAG" --target "$SOURCE_COMMIT" --latest=false \
+              --title "Schematic preview extension $VERSION" --notes-file verified/notes.txt \
+              verified/SchematicPreview-*.zip verified/latest.json verified/release-info.json
+          fi
+          gh release download "$TAG" --dir downloaded --pattern 'SchematicPreview-*.zip' --pattern latest.json
+          for file in verified/latest.json verified/SchematicPreview-*.zip; do
+            cmp "$file" "downloaded/$(basename "$file")"
+          done
