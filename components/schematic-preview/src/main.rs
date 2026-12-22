@@ -18,6 +18,8 @@ struct Request {
     pack: String,
     #[serde(default)]
     packs: Vec<materials::PackLayer>,
+    #[serde(default)]
+    vanilla: String,
     parent: isize,
     parent_process: u32,
     #[serde(default)]
@@ -115,7 +117,7 @@ fn load(
     if source.block_count() == 0 {
         return Err("The schematic contains no blocks".into());
     }
-    let pack = materials::load(&request.pack, &request.packs)?;
+    let pack = materials::load(&request.pack, &request.packs, &request.vanilla)?;
     let origin = source.content_origin();
     let size = source.content_dimensions();
     let min = [

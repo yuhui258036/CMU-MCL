@@ -152,6 +152,8 @@ internal sealed partial class InstanceContentView : UserControl
     }
     private void ShowSchematics()
     {
+        try { if (SchematicPreviewMaterials.SupportsStack) _ = SchematicVanillaMaterials.Shared.SyncAsync(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException) { /* Extension repair remains available. */ }
         int pageGeneration=_generation,searchGeneration=0;
         var grid=new Grid();foreach(var height in new[]{GridLength.Auto,GridLength.Auto,GridLength.Auto,new GridLength(1,GridUnitType.Star)})grid.RowDefinitions.Add(new(){Height=height});_body.Content=grid;
         var searchPanel=new StackPanel();searchPanel.Children.Add(Label("搜索原理图文件名",12));var search=new TextBox{MinHeight=40,Margin=new Thickness(0,4,0,0)};searchPanel.Children.Add(search);grid.Children.Add(InstancePageUi.Card(searchPanel));

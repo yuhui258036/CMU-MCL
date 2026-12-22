@@ -568,6 +568,7 @@ fn event_loop(
         input: request.input.clone(),
         pack: request.pack.clone(),
         packs: request.packs.clone(),
+        vanilla: request.vanilla.clone(),
         parent: request.parent,
         parent_process: request.parent_process,
         threads: request.threads,

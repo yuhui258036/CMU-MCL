@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn bundled_base_contains_complete_vanilla_models_states_and_textures() {
-    let base = load("", &[]).unwrap();
+    let base = load("", &[], "").unwrap();
     assert!(base.pack().blockstate_count() > 1000);
     assert!(base.pack().model_count() > 2000);
     assert!(base.pack().texture_count() > 1000);
@@ -105,8 +105,71 @@ fn too_many_packs_and_ambiguous_legacy_requests_are_rejected() {
         name: "test".into(),
         path: "test.zip".into(),
     };
-    assert!(load("", &vec![layer.clone(); 17]).is_err());
-    assert!(load("legacy.zip", &[layer]).is_err());
+    assert!(load("", &vec![layer.clone(); 17], "").is_err());
+    assert!(load("legacy.zip", &[layer], "").is_err());
+}
+
+#[test]
+fn official_layer_sits_below_all_sixteen_packs_with_offline_fallback() {
+    let dir = std::env::temp_dir().join(format!("cmumcl-layers-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let vanilla = dir.join("vanilla.zip");
+    let custom = dir.join("custom.zip");
+    std::fs::write(
+        &vanilla,
+        resource_pack(&[("new_block", [1, 2, 3, 255]), ("stone", [9, 9, 9, 255])]),
+    )
+    .unwrap();
+    std::fs::write(&custom, resource_pack(&[("stone", [7, 8, 9, 255])])).unwrap();
+    let layer = PackLayer {
+        name: "user".into(),
+        path: custom.clone(),
+    };
+    let path = vanilla.to_str().unwrap();
+    let active = load("", &vec![layer; 16], path).unwrap();
+    assert_eq!(
+        active.get_texture_pixels("minecraft:block/new_block"),
+        Some([1, 2, 3, 255].as_slice())
+    );
+    assert_eq!(
+        active.get_texture_pixels("minecraft:block/stone"),
+        Some([7, 8, 9, 255].as_slice())
+    );
+    assert!(active.pack().get_blockstate("minecraft:stone").is_some());
+    std::fs::write(&vanilla, b"invalid").unwrap();
+    let offline = load("", &[], path).unwrap();
+    assert!(offline
+        .get_texture_pixels("minecraft:block/stone")
+        .is_some());
+    std::fs::remove_file(vanilla).unwrap();
+    std::fs::remove_file(custom).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+#[ignore = "requires a local 26.4.1 snapshot from the launcher integration test"]
+fn official_26_4_models_and_pixels_reach_the_mesher() {
+    let path = std::env::var("CMUMCL_VANILLA_TEST_PACK").unwrap();
+    let pack = load("", &[], &path).unwrap();
+    let data = pack.pack();
+    assert!(data.get_blockstate("minecraft:brittle_ice").is_some());
+    assert!(data.get_model("minecraft:block/brittle_ice_0").is_some());
+    assert!(data
+        .get_model("minecraft:block/template_hanging_sign_rot_3")
+        .is_some());
+    assert!(pack
+        .get_texture_pixels("minecraft:block/brittle_ice_0")
+        .is_some());
+    assert!(data
+        .get_blockstate("minecraft:packed_ice_brick_stairs")
+        .is_some());
+    assert!(data.get_blockstate("minecraft:chain").is_some());
+    println!(
+        "{} states, {} models, {} textures",
+        data.blockstate_count(),
+        data.model_count(),
+        data.texture_count()
+    );
 }
 
 // ZIP/PNG test fixture helpers copied from the upstream preview.rs tests.

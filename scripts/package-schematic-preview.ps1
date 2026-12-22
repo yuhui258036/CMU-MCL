@@ -3,8 +3,8 @@ param(
     [Parameter(Mandatory=$true)][string]$UpstreamDirectory,
     [Parameter(Mandatory=$true)][string]$PrivateKeyPath,
     [Parameter(Mandatory=$true)][string]$OutputDirectory,
-    [string]$MinLauncherVersion='0.3.48.20',
-    [string]$Notes='点击画面按 V 切换自由视角。拖动鼠标转向，WASD 移动，空格上升，Ctrl 下降，滚轮调速，Shift 加速，R 重置。'
+    [string]$MinLauncherVersion='0.3.48.21',
+    [string]$Notes='基础材质跟随 Minecraft Java 正式版，从 26.4.1 开始。保留 16 个自定义材质包、离线材质和自由视角。'
 )
 $ErrorActionPreference='Stop'
 $repo=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))

@@ -42,6 +42,14 @@ jobs:
           & tests/ResourceDownload.Tests/bin/Release/net48/CMUmcl.ResourceDownload.Tests.exe
           if ($LASTEXITCODE -ne 0) { throw 'ResourceDownload tests failed' }
 
+      - name: Test official preview resource sync offline
+        shell: pwsh
+        run: |
+          dotnet build tests/SchematicPreview.Tests/SchematicPreview.Tests.csproj -c Release --nologo
+          if ($LASTEXITCODE -ne 0) { throw 'Preview tests build failed' }
+          & tests/SchematicPreview.Tests/bin/Release/net48/CMUmcl.SchematicPreview.Tests.exe --vanilla
+          if ($LASTEXITCODE -ne 0) { throw 'Vanilla preview resource tests failed' }
+
       - name: Package public client
         shell: pwsh
         run: |

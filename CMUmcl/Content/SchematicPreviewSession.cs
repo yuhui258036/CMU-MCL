@@ -27,6 +27,7 @@ internal sealed class SchematicPreviewSession : IDisposable
     private int _disposeState;
     private bool Disposed => Volatile.Read(ref _disposeState) != 0;
     internal string Summary { get; private set; } = "";
+    internal string? VanillaVersion { get; private set; }
     internal event Action<string>? Failed;
     internal IntPtr NativeWindow { get; private set; }
     internal long PresentedFrames { get; private set; }
@@ -40,7 +41,7 @@ internal sealed class SchematicPreviewSession : IDisposable
     internal double FlightSpeed { get; private set; }
     internal event Action? NavigationChanged;
 
-    private SchematicPreviewSession(string executable, string input, string pack, IntPtr parent, int? meshThreads, IReadOnlyList<SchematicPreviewPack>? packs)
+    private SchematicPreviewSession(string executable, string input, string pack, IntPtr parent, int? meshThreads, IReadOnlyList<SchematicPreviewPack>? packs, VanillaPack? vanilla)
     {
         _temporary = Path.Combine(Path.GetTempPath(), "CMUmcl-preview-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_temporary);
@@ -58,6 +59,22 @@ internal sealed class SchematicPreviewSession : IDisposable
                     total=checked(total+new FileInfo(packs[i].Path).Length);if(total>256L*1024*1024)throw new IOException("自定义材质包合计超过 256 MiB。");
                     string path=Path.Combine(_temporary,$"pack-{i}.zip");CopyInput(packs[i].Path,path,256L*1024*1024);
                     copied.Add(new{name=packs[i].Name,path});
+                }
+                if (vanilla != null)
+                {
+                    string manifest = Path.Combine(Path.GetDirectoryName(executable)!, "component.json");
+                    using var component = JsonDocument.Parse(File.ReadAllBytes(manifest));
+                    bool separate = component.RootElement.TryGetProperty("vanillaLayer", out var flag) && flag.ValueKind == JsonValueKind.True;
+                    string snapshot = Path.Combine(_temporary, "vanilla.zip");
+                    if (TrySnapshotVanilla(vanilla, snapshot))
+                    {
+                        if (separate) payload["vanilla"] = snapshot;
+                        // API 2 workers before 0.2.6 reject unknown fields. Use their
+                        // lowest priority slot only when it won't displace a user pack.
+                        else if (copied.Count < 16 && total + new FileInfo(snapshot).Length <= 256L * 1024 * 1024)
+                            copied.Add(new { name = "Minecraft " + vanilla.Version, path = snapshot });
+                        if (separate || copied.Count > packs.Count) VanillaVersion = vanilla.Version;
+                    }
                 }
                 payload["packs"]=copied;
             }
@@ -77,11 +94,22 @@ internal sealed class SchematicPreviewSession : IDisposable
         catch { Dispose(); throw; }
     }
 
-    internal static async Task<SchematicPreviewSession> OpenAsync(string input, string pack, IntPtr parent, CancellationToken cancellation, int timeoutMilliseconds = 100000, int? meshThreads = null, IReadOnlyList<SchematicPreviewPack>? packs = null)
+    private static bool TrySnapshotVanilla(VanillaPack pack, string snapshot)
+    {
+        try
+        {
+            if (!SchematicPreviewProtocol.IsHash(pack.Sha256)) return false;
+            CopyInput(SchematicVanillaMaterials.PackPath(pack), snapshot, SchematicVanillaMaterials.PackLimit);
+            return Hash(snapshot) == pack.Sha256;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    internal static async Task<SchematicPreviewSession> OpenAsync(string input, string pack, IntPtr parent, CancellationToken cancellation, int timeoutMilliseconds = 100000, int? meshThreads = null, IReadOnlyList<SchematicPreviewPack>? packs = null, VanillaPack? vanilla = null)
     {
         string executable = ResolveInstalled();
         cancellation.ThrowIfCancellationRequested();
-        var session = await Task.Run(() => new SchematicPreviewSession(executable, input, pack, parent, meshThreads, packs));
+        var session = await Task.Run(() => new SchematicPreviewSession(executable, input, pack, parent, meshThreads, packs, vanilla));
         try { await session.Wait(session._pending!.Task, cancellation, timeoutMilliseconds); cancellation.ThrowIfCancellationRequested(); return session; }
         catch { session.Dispose(); await session.CleanupTask; throw; }
     }
@@ -98,6 +126,7 @@ internal sealed class SchematicPreviewSession : IDisposable
                 using var message = JsonDocument.Parse(line);
                 string kind = message.RootElement.GetProperty("event").GetString() ?? "";
                 if (kind == "error") throw new IOException(message.RootElement.GetProperty("message").GetString());
+                if (kind == "vanillaFallback") VanillaVersion = null;
                 if (kind == "ready")
                 {
                     ReadSurface(message.RootElement);

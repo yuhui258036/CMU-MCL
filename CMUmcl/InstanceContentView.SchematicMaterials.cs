@@ -17,7 +17,11 @@ internal sealed partial class InstanceContentView
         var actions=new WrapPanel();panel.Children.Add(actions);
         bool busy=false;
         var list=new StackPanel();
-        var baseInfo=Label("内置基础材质 · 默认启用",14);
+        var baseInfo=Label("内置基础材质 · 离线可用",14);
+        var syncInfo=Label("",14);
+        Button sync=null!;
+        sync=Button("立即同步",async()=>await Refresh(true));
+        actions.Children.Add(sync);
         Button import=null!;
         import=Button("导入资源包",async()=>{
             if(busy)return;
@@ -30,8 +34,18 @@ internal sealed partial class InstanceContentView
         });actions.Children.Add(import);
         actions.Children.Add(Button("检查扩展更新",ShowSchematicExtension));
         actions.Children.Add(Button(preview==null?"← 返回原理图":"应用并返回预览",()=>{if(busy)return;if(preview==null){StopSchematicPreview();_generation++;ShowSchematics();_status.Text="";}else OpenSchematicPreview(preview);}));
-        panel.Children.Add(list);panel.Children.Add(baseInfo);
+        panel.Children.Add(list);panel.Children.Add(baseInfo);panel.Children.Add(syncInfo);
         bool Current()=>!Closed&&_generation==generation;
+        async Task Refresh(bool force)
+        {
+            sync.IsEnabled=false;
+            syncInfo.Text="正在检查 Minecraft Java 正式版材质…";
+            var result=await SchematicVanillaMaterials.Shared.SyncAsync(force);
+            if(!Current())return;
+            sync.IsEnabled=true;
+            string active=result.Pack==null?"使用内置基础材质":$"原版材质 · Java {result.Pack.Version}";
+            syncInfo.Text=active+" · "+(result.Warning??"已同步，返回预览后生效");
+        }
         void Change(string id,bool? enabled=null,int move=0,bool remove=false) {
             if(busy)return;
             try{SchematicPreviewMaterials.Change(id,enabled,move,remove);Render();_status.Text="已保存材质设置，返回预览后生效。";}
@@ -42,7 +56,7 @@ internal sealed partial class InstanceContentView
             try {
                 bool supported=SchematicPreviewMaterials.SupportsStack;
                 import.IsEnabled=supported;
-                baseInfo.Text=supported?"内置基础材质 · 默认启用":"请将预览扩展更新至 0.2.3 或更高版本。";
+                baseInfo.Text=supported?"自定义包优先，其次为正式版材质，缺失时使用内置基础材质。":"请将预览扩展更新至 0.2.3 或更高版本。";
                 var entries=SchematicPreviewMaterials.Read();
                 if(entries.Count==0)list.Children.Add(Label("未添加自定义材质包。",14));
                 for(int i=0;i<entries.Count;i++) {
@@ -58,5 +72,7 @@ internal sealed partial class InstanceContentView
             } catch(Exception ex){import.IsEnabled=false;_status.Text="材质列表不可用："+ex.Message;}
         }
         Render();
+        if(import.IsEnabled) _=Refresh(false);
+        else sync.IsEnabled=false;
     }
 }

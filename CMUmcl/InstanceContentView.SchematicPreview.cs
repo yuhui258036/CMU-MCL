@@ -159,7 +159,23 @@ internal sealed partial class InstanceContentView
         {
             IntPtr parent = await viewport.WaitForHandleAsync(cancellation.Token);
             var packs=stack?await Task.Run(()=>SchematicPreviewMaterials.Enabled(),cancellation.Token):null;
-            var session = await SchematicPreviewSession.OpenAsync(path, stack?"":_previewPack!, parent, cancellation.Token,packs:packs);
+            VanillaPack? vanilla = null;
+            Task<VanillaSync>? sync = null;
+            if (stack)
+            {
+                sync = SchematicVanillaMaterials.Shared.SyncAsync();
+                vanilla = await Task.Run(SchematicVanillaMaterials.ReadCache, cancellation.Token);
+                if (vanilla == null && !sync.IsCompleted)
+                {
+                    cancellation.Token.ThrowIfCancellationRequested();
+                    _status.Text = "正在准备正式版材质，首次可能需要下载游戏资源…";
+                    await Task.WhenAny(sync, Task.Delay(TimeSpan.FromSeconds(12), cancellation.Token));
+                }
+                cancellation.Token.ThrowIfCancellationRequested();
+                if (sync.IsCompleted) vanilla = (await sync).Pack;
+                _status.Text = "正在加载预览…";
+            }
+            var session = await SchematicPreviewSession.OpenAsync(path, stack?"":_previewPack!, parent, cancellation.Token,packs:packs,vanilla:vanilla);
             if (Closed || generation != _generation || cancellation.IsCancellationRequested) { session.Dispose(); return; }
             _schematicPreview = session;
             session.Failed += message => Dispatcher.BeginInvoke(new Action(() => {
@@ -167,7 +183,8 @@ internal sealed partial class InstanceContentView
                     EnableCamera(false); _status.Text = "预览已停止：" + message; StopSchematicPreview();
                 }
             }));
-            string summary = session.Summary + (stack ? $" · 基础材质 + {packs!.Count} 个自定义包" : "");
+            string baseLabel = session.VanillaVersion is { } id ? "Java " + id : "内置基础材质";
+            string summary = session.Summary + (stack ? $" · {baseLabel} + {packs!.Count} 个自定义包" : "");
             void UpdateNavigation()
             {
                 if (Closed || cancellation.IsCancellationRequested || !ReferenceEquals(session, _schematicPreview)) return;
@@ -189,6 +206,13 @@ internal sealed partial class InstanceContentView
             EnableCamera(true);
             UpdateNavigation();
             Resize();
+            if (sync != null && (await sync).Pack is { } latest && latest.Version != session.VanillaVersion)
+            {
+                summary += vanilla?.Version == latest.Version
+                    ? " · 未应用正式版材质，请检查扩展版本"
+                    : $" · {latest.Version} 已同步，重新打开预览生效";
+                UpdateNavigation();
+            }
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { if (!Closed && generation == _generation) { _status.Text = "预览失败：" + ex.Message; StopSchematicPreview(); } }

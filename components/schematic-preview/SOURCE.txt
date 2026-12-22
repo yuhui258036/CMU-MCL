@@ -1,4 +1,4 @@
-CMUmcl optional native preview component 0.2.5, API 2.
+CMUmcl optional native preview component 0.2.6, API 2.
 
 Upstream: https://github.com/Arcadi4/LitematicaPreview/tree/v0.5.2
 Upstream annotated tag: bdd61b6d5a048061c430a999032d9e2a3df01ded
@@ -24,7 +24,10 @@ Click the view and press V to toggle flight. WASD moves horizontally, Space
 rises, Ctrl descends, Shift boosts and the wheel sets speed. Drag to look.
 Escape leaves flight. Home or R restores the full model. In orbit mode,
 right-drag or Shift + left-drag pans, left-drag orbits and the wheel zooms.
-The worker embeds resources/base-pack.zip, the unchanged Assets/pack.zip from
+Launcher 0.3.48.21+ can supply a separate, optional vanilla snapshot from the
+latest stable Java client (26.4.1 or newer). It overlays the offline base below
+all user packs. Synchronized assets are never part of this distribution.
+For offline fallback the worker embeds resources/base-pack.zip, the unchanged Assets/pack.zip from
 upstream v0.5.2. No external base-pack installation is needed. Minecraft assets
 retain their separate copyright and are not licensed under AGPL; see
 upstream/NOTICE and resources/NOTICE.txt. Custom user packs are not distributed.
