@@ -23,27 +23,63 @@ internal sealed partial class InstanceContentView
         var viewport = _previewViewport; _previewViewport = null; viewport?.Dispose();
     }
 
+    private Button PreviewBackButton() => _externalSchematic != null
+        ? Button("关闭预览", () => BackRequested?.Invoke())
+        : Button("← 返回原理图", () => { StopSchematicPreview(); _generation++; ShowSchematics(); _status.Text = ""; });
+
+    private Button FileAssociationButton() => Button("设置默认打开方式", () =>
+    {
+        try
+        {
+            SchematicFileAssociation.Register();
+            _status.Text = "已添加打开方式。请在 Windows 默认应用中为 .litematic 选择 CMUmcl 或 CMUmcl Portable。";
+            SchematicFileAssociation.OpenDefaultApps();
+        }
+        catch (Exception ex)
+        {
+            _status.Text = "请右键投影文件，选择“打开方式”，在“选择其他应用”中选中 CMUmcl.exe 并设为默认。" + ex.Message;
+        }
+    });
+
+    private void ExtensionInstalled(string message)
+    {
+        _status.Text = message;
+        if (_externalSchematic != null) OpenSchematicPreview(_externalSchematic);
+    }
+
     private void ShowSchematicExtension()
     {
         if(Closed)return; StopSchematicPreview(); int generation=++_generation;
         var lifetime=new CancellationTokenSource(); _componentCancellation=lifetime;
         var panel=new StackPanel();_body.Content=new ScrollViewer {Content=InstancePageUi.Card(panel),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
         panel.Children.Add(Label("可选原理图预览扩展",20));
-        panel.Children.Add(Label("安装扩展后可预览原理图。",14));
+        var hint = Label("安装扩展后可预览原理图。", 14);
+        panel.Children.Add(hint);
         var details=Label("",14);panel.Children.Add(details);
 
         var buttons=new WrapPanel();panel.Children.Add(buttons);
+        var resume = Button("返回预览", () => OpenSchematicPreview(_externalSchematic!));
         SchematicPreviewOffer? offer=null;bool busy=false;
         Button check=null!,install=null!;
         check=Button("检查在线版本",async()=>await Check());buttons.Children.Add(check);
         install=Button("安装扩展",async()=>await Install());install.IsEnabled=false;buttons.Children.Add(install);
         var cancel=Button("取消",()=>lifetime.Cancel());buttons.Children.Add(cancel);
         buttons.Children.Add(Button("从本地安装",InstallSchematicPreview));
-        buttons.Children.Add(Button("← 返回原理图",()=>{StopSchematicPreview();_generation++;ShowSchematics();_status.Text="";}));
+        resume.Visibility = Visibility.Collapsed;
+        buttons.Children.Add(resume);
+        buttons.Children.Add(PreviewBackButton());
+        panel.Children.Add(Label("将单个 .litematic 文件拖入启动器即可预览。要双击打开，请在 Windows 默认应用中选择 CMUmcl。", 13));
+        panel.Children.Add(FileAssociationButton());
         bool Current()=>!Closed && _generation==generation;
         void State() {
             string? version=null;try{version=SchematicPreviewSession.InstalledVersion();}catch(Exception ex){install.IsEnabled=false;details.Text="扩展状态需要修复："+ex.Message;_status.Text="扩展目录不可用，暂时无法安装。";return;}
             details.Text=version==null?"尚未安装预览扩展":"当前扩展版本："+version;
+            if (_externalSchematic != null)
+            {
+                string file = Path.GetFileName(_externalSchematic);
+                hint.Text = version == null ? $"安装完成后将自动预览「{file}」。" : $"当前投影：{file}";
+                resume.Visibility = version == null ? Visibility.Collapsed : Visibility.Visible;
+            }
             if(offer!=null) {
                 details.Text+=$"\n在线版本：{offer.Release.Version} · {offer.Release.Size/1048576.0:F2} MiB\n{offer.Release.Notes}";
                 bool newer=version==null || CMUmcl.Update.UpdateProtocol.ParseVersion(offer.Release.Version)>CMUmcl.Update.UpdateProtocol.ParseVersion(version);
@@ -64,7 +100,10 @@ internal sealed partial class InstanceContentView
             busy=true;check.IsEnabled=false;install.IsEnabled=false;
             try{
                 if(!await _confirm("安装可选预览扩展",$"即将从 csumcl.mcapcs.cn 下载扩展 {selected.Release.Version}，大小 {selected.Release.Size/1048576.0:F2} MiB。确认继续？")||!Current()||lifetime.IsCancellationRequested)return;
-                using var client=PreviewUpdatesFactory?.Invoke()??new SchematicPreviewUpdateClient();await client.InstallAsync(selected,lifetime.Token,new Progress<string>(message=>{if(Current())_status.Text=message;}));if(Current())_status.Text="扩展已安装。";}
+                using var client=PreviewUpdatesFactory?.Invoke()??new SchematicPreviewUpdateClient();
+                await client.InstallAsync(selected,lifetime.Token,new Progress<string>(message=>{if(Current())_status.Text=message;}));
+                if(Current()) ExtensionInstalled("扩展已安装。");
+            }
             catch(OperationCanceledException){if(Current())_status.Text="已取消，原有扩展保持可用。";}
             catch(Exception ex){if(Current())_status.Text="扩展安装失败，原有版本已保留："+ex.Message;}
             finally{busy=false;if(Current()){check.IsEnabled=!lifetime.IsCancellationRequested;State();}}
@@ -77,26 +116,34 @@ internal sealed partial class InstanceContentView
         int generation = _generation;
         var dialog = new OpenFileDialog { Title = "选择本地构建扩展的 component.json", Filter = "预览扩展清单 (component.json)|component.json" };
         if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
-        if (!await _confirm("安装本地预览扩展", "本地扩展未经发布者签名验证，请确认来源可信后安装。")) return;
+        if (Closed || !await _confirm("安装本地预览扩展", "本地扩展未经发布者签名验证，请确认来源可信后安装。") ||
+            Closed || generation != _generation) return;
         try
         {
             StopSchematicPreview();
             await Task.Run(() => SchematicPreviewSession.InstallLocal(dialog.FileName));
-            if (!Closed && generation == _generation) _status.Text = "本地扩展已安装。";
+            if (!Closed && generation == _generation) ExtensionInstalled("本地扩展已安装。");
         }
         catch (Exception ex) { if (!Closed && generation == _generation) _status.Text = "扩展安装失败：" + ex.Message; }
     }
 
-    private async void OpenSchematicPreview(string path)
+    internal async void OpenSchematicPreview(string path)
     {
         if (Closed) return;
-        try { SchematicPreviewSession.ResolveInstalled(); path = _files.Folder(path); }
+        if (_externalSchematic != null && path != _externalSchematic) return;
+        try { path = _files.Folder(path); }
+        catch (Exception ex) { _status.Text = "无法读取投影：" + ex.Message; return; }
+        bool stack;
+        try { SchematicPreviewSession.ResolveInstalled(); stack = SchematicPreviewMaterials.SupportsStack; }
         catch (Exception ex) { ShowSchematicExtension(); _status.Text = ex.Message; return; }
-        bool stack=SchematicPreviewMaterials.SupportsStack;
         if (!stack && (_previewPack == null || !File.Exists(_previewPack)))
         {
             var dialog = new OpenFileDialog { Title = "选择本地 Minecraft Java 完整资源包（扩展不附带材质）", Filter = "Minecraft Java 资源包 (*.zip)|*.zip" };
-            if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
+            if (dialog.ShowDialog(Window.GetWindow(this)) != true || Closed)
+            {
+                if (!Closed && _externalSchematic != null && _body.Content == null) BackRequested?.Invoke();
+                return;
+            }
             _previewPack = dialog.FileName;
         }
         StopSchematicPreview();
@@ -106,8 +153,9 @@ internal sealed partial class InstanceContentView
         _body.Content = panel;
         panel.Children.Add(Label(Path.GetFileName(path), 18));
         var actions = new WrapPanel(); Grid.SetRow(actions, 1); panel.Children.Add(actions);
-        actions.Children.Add(Button("← 返回原理图", () => { StopSchematicPreview(); _generation++; ShowSchematics(); _status.Text = ""; }));
+        actions.Children.Add(PreviewBackButton());
         actions.Children.Add(stack?Button("材质包",()=>ShowSchematicMaterials(path)):Button("更换资源包", () => { _previewPack = null; OpenSchematicPreview(path); }));
+        if (_externalSchematic != null) actions.Children.Add(FileAssociationButton());
         // Keep all controls in the same wrap panel so narrow viewports can wrap per button.
         int firstCameraButton = actions.Children.Count;
         var viewport = new SchematicPreviewHost { Margin = new Thickness(4) }; _previewViewport = viewport;

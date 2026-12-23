@@ -13,9 +13,6 @@
         Background="{DynamicResource WindowBackdropBrush}"
         FontFamily="Segoe UI Variable, Segoe UI, Microsoft YaHei UI"
         TextOptions.TextFormattingMode="Ideal"
-        AllowDrop="True"
-        PreviewDragOver="Window_PreviewDragOver"
-        Drop="Window_Drop"
         Loaded="Window_Loaded">
     <shell:WindowChrome.WindowChrome>
         <shell:WindowChrome CaptionHeight="40" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False" />

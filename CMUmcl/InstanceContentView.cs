@@ -17,7 +17,11 @@ internal sealed partial class InstanceContentView : UserControl
     private readonly string _instanceDirectory;
     private readonly Func<bool> _blocked;
     private readonly Func<string,string,Task<bool>> _confirm;
-    private readonly ContentControl _body=new();
+    private readonly ContentControl _body = new()
+    {
+        HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        VerticalContentAlignment = VerticalAlignment.Stretch
+    };
     private readonly TextBlock _status=new(){TextWrapping=TextWrapping.Wrap};
     private readonly ListBox _navigation=new();
     private readonly HashSet<string> _selected=new(StringComparer.OrdinalIgnoreCase);
@@ -31,16 +35,36 @@ internal sealed partial class InstanceContentView : UserControl
         _instanceDirectory=instanceDirectory;_files=new(gameDirectory);_blocked=blocked;_confirm=confirm;
         _navigation.ItemsSource=directoriesOnly?new[]{"快捷方式"}:new[]{"快捷方式","模组管理","资源包管理","原理图"};
         _body.Margin=new Thickness(0,0,10,0);
-        _body.HorizontalContentAlignment=HorizontalAlignment.Stretch;
-        _body.VerticalContentAlignment=VerticalAlignment.Stretch;
-        if(embedded)
-        {
-            InstancePageUi.Initialize(this);
-            var root=new Grid();root.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});root.RowDefinitions.Add(new(){Height=GridLength.Auto});
-            root.Children.Add(_body);Grid.SetRow(_status,1);_status.FontSize=12;_status.Margin=new Thickness(0,8,10,0);_status.SetResourceReference(TextBlock.ForegroundProperty,"MutedTextBrush");root.Children.Add(_status);Content=root;
-        }
+        if(embedded) InitializeEmbedded();
         else InstancePageUi.Shell(this,(directoriesOnly?"实例目录 · ":"实例内容 · ")+name,()=>BackRequested?.Invoke(),_navigation,_body,_status);
         _navigation.SelectionChanged+=(_,_)=>ShowPage();_navigation.SelectedIndex=0;
+    }
+
+    // External previews expose only the selected file, without instance navigation or edits.
+    private readonly string? _externalSchematic;
+    internal InstanceContentView(string schematic, Func<string, string, Task<bool>> confirm)
+    {
+        _externalSchematic = schematic;
+        _instanceDirectory = Path.GetDirectoryName(schematic)!;
+        _files = new InstanceContentFiles(_instanceDirectory);
+        _blocked = () => true;
+        _confirm = confirm;
+        InitializeEmbedded();
+    }
+
+    private void InitializeEmbedded()
+    {
+        InstancePageUi.Initialize(this);
+        var root = new Grid();
+        root.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        root.Children.Add(_body);
+        Grid.SetRow(_status, 1);
+        _status.FontSize = 12;
+        _status.Margin = new Thickness(0, 8, 10, 0);
+        _status.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
+        root.Children.Add(_status);
+        Content = root;
     }
     internal void Close(){if(Closed)return;Closed=true;StopSchematicPreview();_generation++;_modIcons?.Dispose();}
     internal void SelectCategory(int index)=>_navigation.SelectedIndex=index;
@@ -209,6 +233,12 @@ internal sealed partial class InstanceContentView : UserControl
         var icon=new Border{Width=40,Height=40,CornerRadius=new CornerRadius(5),Child=new TextBlock{Text="\uE8A5",FontFamily=new FontFamily("Segoe MDL2 Assets"),FontSize=22,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center}};icon.SetResourceReference(Border.BackgroundProperty,"AccentSoftBrush");icon.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty,"AccentBrush");row.Children.Add(icon);
         var title=RowText(Path.GetFileName(path),14,false);title.FontWeight=FontWeights.SemiBold;title.VerticalAlignment=VerticalAlignment.Center;title.Margin=new Thickness(0,0,12,0);Grid.SetColumn(title,1);row.Children.Add(title);
         var preview=Button("快速预览",()=>OpenSchematicPreview(path));preview.VerticalAlignment=VerticalAlignment.Center;Grid.SetColumn(preview,2);row.Children.Add(preview);
+        row.MouseLeftButtonDown += (_, e) =>
+        {
+            if (e.ClickCount != 2) return;
+            e.Handled = true;
+            OpenSchematicPreview(path);
+        };
         void Reveal(bool show){preview.Opacity=show?1:0;preview.IsHitTestVisible=show;preview.IsTabStop=show;}
         Reveal(false);row.MouseEnter+=(_,_)=>Reveal(true);row.MouseLeave+=(_,_)=>Reveal(row.IsKeyboardFocusWithin);row.GotKeyboardFocus+=(_,_)=>Reveal(true);row.LostKeyboardFocus+=(_,_)=>Reveal(row.IsMouseOver);
         var card=new Border{Child=row,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(6),Margin=new Thickness(0,0,0,10)};card.SetResourceReference(Border.BackgroundProperty,"PanelBrush");card.SetResourceReference(Border.BorderBrushProperty,"PanelBorderBrush");target.Children.Add(card);

@@ -48,7 +48,7 @@ internal sealed class SchematicPreviewSession : IDisposable
         _process = new Process();
         try
         {
-            CopyInput(input, Path.Combine(_temporary, "input.litematic"), 64L * 1024 * 1024);
+            CopyInput(input, Path.Combine(_temporary, "input.litematic"), SchematicFile.SizeLimit);
             if(!string.IsNullOrEmpty(pack))CopyInput(pack, Path.Combine(_temporary, "pack.zip"), 256L * 1024 * 1024);
             string request = Path.Combine(_temporary, "request.json");
             var payload = new Dictionary<string,object> { ["input"]=Path.Combine(_temporary,"input.litematic"), ["pack"]=string.IsNullOrEmpty(pack)?"":Path.Combine(_temporary,"pack.zip"), ["parent"]=parent.ToInt64(), ["parent_process"]=Process.GetCurrentProcess().Id };

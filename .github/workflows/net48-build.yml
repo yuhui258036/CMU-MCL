@@ -49,6 +49,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Preview tests build failed' }
           & tests/SchematicPreview.Tests/bin/Release/net48/CMUmcl.SchematicPreview.Tests.exe --vanilla
           if ($LASTEXITCODE -ne 0) { throw 'Vanilla preview resource tests failed' }
+          & tests/SchematicPreview.Tests/bin/Release/net48/CMUmcl.SchematicPreview.Tests.exe --file-open
+          if ($LASTEXITCODE -ne 0) { throw 'Schematic file opening tests failed' }
 
       - name: Package public client
         shell: pwsh

@@ -17,6 +17,7 @@ namespace CMUmcl
 
         /// <summary>The session produced by a successful login, or null.</summary>
         public AuthSession? ResultSession { get; private set; }
+        internal bool IsLauncherWindow { get; set; }
 
         /// <summary>True when the user should persist the session across runs.</summary>
         public bool RememberLogin => RememberBox.IsChecked == true;
@@ -25,6 +26,7 @@ namespace CMUmcl
         public LoginWindow(YggdrasilClient client, AuthStore store)
         {
             InitializeComponent();
+            LauncherFileDrop.Enable(this);
             Appearance.AppearanceManager.TrackWindow(this);
             _client = client;
             _store = store;
@@ -156,7 +158,8 @@ namespace CMUmcl
                 }
 
                 ResultSession = session;
-                DialogResult = true;
+                if (IsLauncherWindow) Close();
+                else DialogResult = true;
             }
             catch (YggdrasilException ex)
             {

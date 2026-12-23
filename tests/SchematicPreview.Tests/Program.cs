@@ -21,6 +21,7 @@ internal static partial class Program
     private static void Check(bool condition, string name) { if (!condition) throw new Exception(name); Console.WriteLine("PASS " + name); _checks++; }
     [STAThread] private static int Main(string[] args)
     {
+        if(args[0]=="--file-open") return FileOpenTests(args);
         if(args[0]=="--verify-client-package") return VerifyClientPackage(args);
         if(args[0]=="--junction") return JunctionMain(args);
         if(args[0]=="--verify-live-install") return LiveInstallMain(args);

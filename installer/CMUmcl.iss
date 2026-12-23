@@ -43,6 +43,7 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
+ChangesAssociations=yes
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -52,6 +53,21 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 
 [Files]
 Source: "{#CMUMCL_PACKAGE_DIR}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "sandbox-data\*,test-data\*,.update-backups\*,*.pdb"
+
+[Registry]
+; Offer CMUmcl without replacing an existing default. Portable copies use their own ProgID.
+Root: HKCU; Subkey: "Software\Classes\CMUmcl.Litematic"; ValueType: string; ValueData: "Litematica Schematic"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\CMUmcl.Litematic\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "CMUmcl"
+Root: HKCU; Subkey: "Software\Classes\CMUmcl.Litematic\DefaultIcon"; ValueType: string; ValueData: """{app}\CMUmcl.exe"",0"
+Root: HKCU; Subkey: "Software\Classes\CMUmcl.Litematic\shell\open\command"; ValueType: string; ValueData: """{app}\CMUmcl.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.litematic"; Flags: uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.litematic\OpenWithProgids"; ValueType: string; ValueName: "CMUmcl.Litematic"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\CMUmcl"; Flags: uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\CMUmcl\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "CMUmcl"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\CMUmcl\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Preview Litematica schematics in CMUmcl"
+Root: HKCU; Subkey: "Software\CMUmcl\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: """{app}\CMUmcl.exe"",0"
+Root: HKCU; Subkey: "Software\CMUmcl\Capabilities\FileAssociations"; ValueType: string; ValueName: ".litematic"; ValueData: "CMUmcl.Litematic"
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "CMUmcl"; ValueData: "Software\CMUmcl\Capabilities"; Flags: uninsdeletevalue
 
 [Icons]
 Name: "{group}\CMUmcl"; Filename: "{app}\CMUmcl.exe"; WorkingDir: "{app}"
